@@ -7,34 +7,86 @@
 #include <algorithm>
 #include <cctype>
 #include <string>
+#include <string_view>
 
 namespace industrial_frontier
 {
+    inline std::string NormalizeIconId(std::string_view input)
+    {
+        std::string result;
+        result.reserve(input.size());
+        for (const unsigned char ch : input)
+        {
+            if (std::isalnum(ch))
+                result.push_back(static_cast<char>(std::tolower(ch)));
+            else if (ch == '_' || ch == '-' || ch == ' ')
+            {
+                if (!result.empty() && result.back() != '_')
+                    result.push_back('_');
+            }
+        }
+        if (!result.empty() && result.back() == '_')
+            result.pop_back();
+        return result;
+    }
+
+    inline std::string FallbackMineralIcon(std::string_view displayName)
+    {
+        const std::string name = NormalizeIconId(displayName);
+        if (name.find("cassiterite") != std::string::npos ||
+            name.find("tin_ore") != std::string::npos)
+            return "cassiterite";
+        if (name.find("chalcopyrite") != std::string::npos)
+            return "chalcopyrite";
+        if (name.find("bornite") != std::string::npos)
+            return "bornite";
+        if (name.find("azurite") != std::string::npos)
+            return "azurite";
+        if (name.find("malachite") != std::string::npos)
+            return "malachite";
+        if (name.find("copper") != std::string::npos)
+            return "native_copper";
+        if (name.find("pebble") != std::string::npos)
+            return "pebble";
+        return "raw_stone";
+    }
+
+    inline std::string OreStageIconSuffix(OreProcessingStage stage)
+    {
+        switch (stage)
+        {
+            case OreProcessingStage::Raw: return {};
+            case OreProcessingStage::Crushed: return "_crushed";
+            case OreProcessingStage::Ground: return "_ground";
+            case OreProcessingStage::Roasted: return "_roasted";
+            case OreProcessingStage::Concentrate: return "_concentrate";
+            case OreProcessingStage::Tailings: return "_tailings";
+        }
+        return {};
+    }
+
+    inline std::string OreBatchIconId(const InventoryOreBatch& ore)
+    {
+        std::string base = NormalizeIconId(ore.primaryMineralId);
+        if (base.empty() || base.size() > 60 ||
+            base.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") !=
+                std::string::npos)
+            base = FallbackMineralIcon(ore.displayName);
+        if (base == "unknown_invalid" || base == "unknown" || base == "unclassified")
+            base = FallbackMineralIcon(ore.displayName);
+        return base + OreStageIconSuffix(ore.processingStage);
+    }
+
     inline std::string ItemIconId(const InventoryState& inventory,
         const std::string& key)
     {
         const int logical = ItemLayout::Resolve(inventory, key);
         if (logical < 0)
             return {};
-        if (static_cast<std::size_t>(logical) >= inventory.oreBatches.size())
-        {
-            return inventory.items[static_cast<std::size_t>(logical) -
-                inventory.oreBatches.size()].itemId;
-        }
-        const auto& ore = inventory.oreBatches[logical];
-        std::string mineral = ore.primaryMineralId + " " + ore.displayName;
-        std::transform(mineral.begin(), mineral.end(), mineral.begin(),
-            [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-        if (mineral.find("cassiterite") != std::string::npos ||
-            mineral.find("tin") != std::string::npos)
-            return "tin_ore";
-        if (mineral.find("copper") != std::string::npos ||
-            mineral.find("malachite") != std::string::npos ||
-            mineral.find("azurite") != std::string::npos ||
-            mineral.find("chalcopyrite") != std::string::npos ||
-            mineral.find("bornite") != std::string::npos)
-            return "copper_ore";
-        return {};
+        if (static_cast<std::size_t>(logical) < inventory.oreBatches.size())
+            return OreBatchIconId(inventory.oreBatches[static_cast<std::size_t>(logical)]);
+        return inventory.items[static_cast<std::size_t>(logical) -
+            inventory.oreBatches.size()].itemId;
     }
 
     inline float ItemDurabilityRatio(const InventoryState& inventory,

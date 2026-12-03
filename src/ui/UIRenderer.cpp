@@ -138,6 +138,11 @@ namespace industrial_frontier
         {
             bool text = false;
             bool image = false;
+            bool terrainMap = false;
+            std::shared_ptr<const std::vector<std::uint8_t>> rgba;
+            int pixelWidth = 0;
+            int pixelHeight = 0;
+            std::uint64_t revision = 0;
             float x = 0.0f;
             float y = 0.0f;
             float width = 0.0f;
@@ -155,6 +160,11 @@ namespace industrial_frontier
             std::uint64_t usedFrame = 0;
         };
 
+        GLuint terrainMapTexture = 0;
+        std::uint64_t uploadedTerrainRevision = 0;
+        bool terrainMapUploaded = false;
+        int terrainMapWidth = 0;
+        int terrainMapHeight = 0;
         GLuint program = 0;
         GLuint vertexArray = 0;
         GLuint vertexBuffer = 0;
@@ -413,28 +423,69 @@ void main()
                 return &found->second;
             if (missingIcons.contains(id))
                 return nullptr;
-            const std::filesystem::path filename = id + ".bmp";
-            std::filesystem::path location =
-                std::filesystem::path("assets") / "icons" / filename;
-            std::error_code ec;
-            if (!std::filesystem::is_regular_file(location, ec))
+
+            const auto loadIcon = [&](const std::string& name) -> SDL_Surface*
             {
-                const char* base = SDL_GetBasePath();
-                if (base)
-                    location = std::filesystem::path(base) /
-                        "assets" / "icons" / filename;
-            }
-            SDL_Surface* loaded = SDL_LoadBMP(location.string().c_str());
+                for (const char* extension : {".png", ".bmp"})
+                {
+                    const std::filesystem::path filename = name + extension;
+                    std::filesystem::path location =
+                        std::filesystem::path("assets") / "icons" / filename;
+                    std::error_code error;
+                    if (!std::filesystem::is_regular_file(location, error))
+                    {
+                        const char* base = SDL_GetBasePath();
+                        if (base)
+                            location = std::filesystem::path(base) /
+                                "assets" / "icons" / filename;
+                    }
+                    if (!std::filesystem::is_regular_file(location, error))
+                        continue;
+                    SDL_Surface* surface = extension[1] == 'p'
+                        ? SDL_LoadPNG(location.string().c_str())
+                        : SDL_LoadBMP(location.string().c_str());
+                    if (surface)
+                        return surface;
+                    std::cerr << "Could not load icon " << location.string()
+                        << ": " << SDL_GetError() << '\n';
+                }
+                return nullptr;
+            };
+
+            SDL_Surface* loaded = loadIcon(id);
             if (!loaded)
             {
+                std::string fallback = "raw_stone";
+                for (const char* suffix : {
+                    "_crushed", "_ground", "_roasted", "_concentrate", "_tailings"})
+                {
+                    if (id.ends_with(suffix))
+                    {
+                        fallback += suffix;
+                        break;
+                    }
+                }
+                if (id != fallback)
+                    loaded = loadIcon(fallback);
+                if (!loaded && id != "raw_stone")
+                    loaded = loadIcon("raw_stone");
+                if (loaded)
+                    std::cerr << "Missing icon assets/icons/" << id
+                        << ".png; displaying fallback icon\n";
+            }
+            if (!loaded)
+            {
+                std::cerr << "No usable icon for " << id << '\n';
                 missingIcons[id] = true;
                 return nullptr;
             }
+
             SDL_Surface* rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
             SDL_DestroySurface(loaded);
             if (!rgba || rgba->w < 1 || rgba->h < 1)
             {
-                if (rgba) SDL_DestroySurface(rgba);
+                if (rgba)
+                    SDL_DestroySurface(rgba);
                 missingIcons[id] = true;
                 return nullptr;
             }
@@ -451,7 +502,7 @@ void main()
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
                 rgba->w, rgba->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba->pixels);
             SDL_DestroySurface(rgba);
-            auto [it, _] = iconTextures.emplace(id, icon);
+            auto [it, inserted] = iconTextures.emplace(id, icon);
             return &it->second;
         }
 
@@ -511,7 +562,38 @@ void main()
             gl.bindBuffer(0x8892, vertexBuffer);
             for (const DrawCall& call : calls)
             {
-                if (call.image)
+                if (call.terrainMap)
+                {
+                    if (call.rgba && call.pixelWidth > 0 && call.pixelHeight > 0 &&
+                        call.rgba->size() == static_cast<std::size_t>(call.pixelWidth) *
+                            static_cast<std::size_t>(call.pixelHeight) * 4)
+                    {
+                        if (terrainMapTexture == 0)
+                        {
+                            glGenTextures(1, &terrainMapTexture);
+                            terrainMapUploaded = false;
+                        }
+                        if (!terrainMapUploaded || uploadedTerrainRevision != call.revision ||
+                            terrainMapWidth != call.pixelWidth || terrainMapHeight != call.pixelHeight)
+                        {
+                            glBindTexture(GL_TEXTURE_2D, terrainMapTexture);
+                            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
+                            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+                            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
+                                call.pixelWidth, call.pixelHeight, 0, GL_RGBA,
+                                GL_UNSIGNED_BYTE, call.rgba->data());
+                            uploadedTerrainRevision = call.revision;
+                            terrainMapWidth = call.pixelWidth;
+                            terrainMapHeight = call.pixelHeight;
+                            terrainMapUploaded = true;
+                        }
+                        DrawQuad(call, 2, terrainMapTexture);
+                    }
+                }
+                else if (call.image)
                 {
                     if (CachedTexture* texture = IconTexture(call.content))
                         DrawQuad(call, 2, texture->texture);
@@ -602,6 +684,13 @@ void main()
             if (cached.texture != 0) glDeleteTextures(1, &cached.texture);
         }
         m_impl->iconTextures.clear();
+        if (m_impl->terrainMapTexture != 0)
+        {
+            glDeleteTextures(1, &m_impl->terrainMapTexture);
+            m_impl->terrainMapTexture = 0;
+        }
+        m_impl->terrainMapUploaded = false;
+
         m_impl->missingIcons.clear();
         m_impl->measured.clear();
         if (m_impl->vertexBuffer != 0) m_impl->gl.deleteBuffers(1, &m_impl->vertexBuffer);
@@ -627,6 +716,28 @@ void main()
     void UIRenderer::EndFrame()
     {
         m_impl->Render();
+    }
+
+    void UIRenderer::DrawTerrainMap(float x, float y, float size,
+        std::shared_ptr<const std::vector<std::uint8_t>> rgba,
+        int pixelWidth, int pixelHeight, std::uint64_t revision)
+    {
+        if (!rgba || size <= 0.0f || pixelWidth <= 0 || pixelHeight <= 0 ||
+            rgba->size() != static_cast<std::size_t>(pixelWidth) *
+                static_cast<std::size_t>(pixelHeight) * 4)
+            return;
+        Impl::DrawCall call;
+        call.terrainMap = true;
+        call.rgba = std::move(rgba);
+        call.pixelWidth = pixelWidth;
+        call.pixelHeight = pixelHeight;
+        call.revision = revision;
+        call.x = x;
+        call.y = y;
+        call.width = size;
+        call.height = size;
+        call.color = UIColor{1.0f, 1.0f, 1.0f, 1.0f};
+        m_impl->calls.push_back(std::move(call));
     }
 
     void UIRenderer::DrawIcon(std::string_view iconId, float x, float y,

@@ -145,8 +145,24 @@ namespace industrial_frontier
         constexpr std::array<std::string_view, 5> GeologyTypes = {
             "igneous", "sedimentary", "hydrothermal", "metamorphic", "weathered"
         };
-        const std::string_view host = GeologyTypes[
+        const bool surface = depth < 0.01f;
+        const WorldBiome biome = m_terrainGenerator
+            ? m_terrainGenerator->GetBiome(deposit.x, deposit.z)
+            : WorldBiome::Grassland;
+        std::string_view host = GeologyTypes[
             Mix(siteHash ^ 0x3b48a112u) % GeologyTypes.size()];
+        const float hostDraw = UnitRandom(siteHash ^ 0xf31cu);
+        if (surface && biome == WorldBiome::RiverValley)
+        {
+            host = hostDraw < 0.74f ? "placer" :
+                (hostDraw < 0.88f ? "weathered" : "hydrothermal");
+        }
+        else if (surface && (biome == WorldBiome::RockyFoothills ||
+            biome == WorldBiome::Highlands))
+        {
+            if (hostDraw < 0.66f)
+                host = "hydrothermal";
+        }
         std::vector<Candidate> eligible;
         float totalWeight = 0.0f;
         for (const MineralDefinition& mineral : m_database.All())
@@ -177,7 +193,42 @@ namespace industrial_frontier
             {
                 continue;
             }
-            const float weight = mineral.spawnWeight;
+            float weight = mineral.spawnWeight;
+            if (surface)
+            {
+                const bool copper = mineral.commodity == "Copper";
+                const bool tin = mineral.commodity == "Tin";
+                switch (biome)
+                {
+                case WorldBiome::RiverValley:
+                    if (mineral.id == "cassiterite") weight *= 5.0f;
+                    else if (copper) weight *= 1.6f;
+                    break;
+                case WorldBiome::RockyFoothills:
+                    if (tin) weight *= 6.0f;
+                    if (copper) weight *= 2.8f;
+                    break;
+                case WorldBiome::Highlands:
+                    if (tin) weight *= 7.0f;
+                    if (copper) weight *= 1.8f;
+                    break;
+                case WorldBiome::Grassland:
+                    if (copper) weight *= 4.0f;
+                    if (tin) weight *= 1.2f;
+                    break;
+                case WorldBiome::Woodland:
+                    if (copper) weight *= 3.0f;
+                    if (tin) weight *= 1.2f;
+                    break;
+                case WorldBiome::DrySteppe:
+                    if (copper) weight *= 3.4f;
+                    if (tin) weight *= 1.5f;
+                    break;
+                case WorldBiome::Alpine:
+                    if (tin) weight *= 2.2f;
+                    break;
+                }
+            }
             eligible.push_back({&mineral, weight});
             totalWeight += weight;
         }
@@ -332,7 +383,7 @@ namespace industrial_frontier
             static_cast<int>(kind), cellZ,
             static_cast<std::uint32_t>(m_worldSeed) ^ 0x46cba211u);
 
-        const float chance = kind == DepositKind::FiniteOutcrop ? 0.55f : 0.62f;
+        const float chance = kind == DepositKind::FiniteOutcrop ? 0.78f : 0.62f;
         if (UnitRandom(hash + 10u) > chance)
         {
             return site;

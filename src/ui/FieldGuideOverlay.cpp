@@ -34,9 +34,9 @@ namespace industrial_frontier
         };
 
         constexpr std::array<GuideMachine, 9> Machines{{
-            {"Ore Crusher - Edge-Runner", "Hand-cranked crushing of raw ore from every mineral tier.", "Stage 10H-1: craft kit, place with F, load E, crank R, collect T"},
-            {"Hand-Powered Ore Mill", "Grind crushed ore from all mineral tiers.", "Stage 10H-2: craft in Construction, F place, V choose, E load, hold R grind, T collect"},
-            {"River Sluice", "Separate ground minerals and waste rock by flowing river water.", "Stage 10H-2: place in natural river, V choose, E load, flow processes, T collect"},
+            {"Ore Crusher - Edge-Runner", "Hand-cranked crushing of raw ore from every mineral tier.", "Stage 10H-1: craft kit, place with F, right-click to open machine actions, crank R or use TURN CRANK, collect from the menu"},
+            {"Hand-Powered Ore Mill", "Grind crushed ore from all mineral tiers.", "Stage 10H-2: craft in Construction, F place, right-click or E for its menu; select ore, load, crank and collect"},
+            {"River Sluice", "Separate ground minerals and waste rock by flowing river water.", "Stage 10H-2: place in natural river, right-click or E for menu actions; river current processes ore"},
             {"Magnetic Separator", "Separate suitable magnetic minerals from their gangue.", "Prototype available via P (Stage 10E)"},
             {"Flotation Cell", "Concentrate suitable minerals using selective flotation.", "Prototype available via P (Stage 10E)"},
             {"Roasting Furnace", "Thermally prepare certain mineral feeds before separation.", "Prototype available via P (Stage 10E)"},
@@ -55,20 +55,20 @@ namespace industrial_frontier
 
         constexpr std::array<MetallurgyPage, 7> SurvivalPages{{
             {"01 - Your first day", "GATHER > CRAFT > BUILD",
-                "Collect loose pebbles and sticks from the ground and trees. Open C to craft a Stone Axe, Pickaxe or Shovel. Use the axe to cut logs, the pickaxe for basic ore and stone, and the shovel for clay soil. Open I for inventory; B for storage. Place a campfire before moving into metalworking.",
-                "Start with primitive stone equipment. The Field Guide catalog is reference material, not a list of everything you can mine immediately."},
+                "Press E at a tree for two early-game sticks; felling a tree later has a 60% chance to yield another 1-3 sticks. Collect loose pebbles and open C to craft a Stone Axe, Pickaxe or Shovel. Use the axe to cut logs, the pickaxe for basic ore and stone, and the shovel for clay soil. Open I for inventory; B for storage. Place a campfire before moving into metalworking.",
+                "Start with stone equipment. Every successful resource pickup reports the amount. Chopping trees has small wood-chip feedback, and collecting their 60% chance bonus sticks does not replace pressing E for early-game branches. The corner HUD briefly reports autosave success or failure. The Field Guide is reference material, not a list of everything you can mine immediately."},
             {"02 - Stone equipment", "STONE TIER: BASIC GATHERING",
                 "Stone Axe: chop trees in 4 strikes. Stone Pickaxe: mine Malachite, Azurite, Cuprite, Native Copper, Gypsum, Halite, Calcite, Dolomite, Graphite, Sulfur, Coal, Lignite, Limestone, Sandstone, Shale and Dolostone. Stone Shovel: collect clay soil more efficiently. All stone tools lose durability with use.",
                 "Stone pickaxes cannot mine copper sulfides, iron-bearing hard ores, Cassiterite, Quartz, precious metals or rare specialty minerals."},
             {"03 - Storage and carrying", "MOVE THE AMOUNT YOU NEED",
                 "Player carrying capacity begins at 500 kg. Open B, choose x1, x5, x10, HALF or ALL, and drag between inventory and storage. A transfer never removes items if the destination cannot accept them. Item transfers use counts; ore transfers use kilograms.",
                 "105 logs weigh 210 kg. Use partial transfer to keep room for ore and clay rather than moving everything at once."},
-            {"04 - Tool progression", "STONE > COPPER > INDUSTRIAL",
-                "Stone tools gather starter copper minerals. Smelt the recovered copper in a clay furnace, cast 0.25 kg ingots, then craft Copper Axe (2 ingots and 2 sticks), Copper Pickaxe (3 ingots and 2 sticks), or Copper Shovel (1 ingot and 2 sticks). Copper tools last longer and work faster.",
-                "Copper pickaxes unlock a defined group of moderate-grade minerals including Chalcopyrite, Bornite, Chalcocite, Covellite, Galena, Sphalerite, Bauxite and Fluorite. They still cannot mine Hematite, Magnetite, Pyrite, Quartz, Cassiterite, gold/silver ores or rare high-tier deposits."},
+            {"04 - Tool progression", "STONE > COPPER > BRONZE > IRON",
+                "Stone tools gather starter copper minerals. Smelt the recovered copper in a clay furnace, cast 0.25 kg ingots, then craft Copper Axe (2 ingots and 2 sticks), Copper Pickaxe (3 ingots and 2 sticks), or Copper Shovel (1 ingot and 2 sticks). Copper tools last longer and work faster. Copper pickaxes also reach Cassiterite for tin. Alloy nine copper ingots and one tin ingot in the clay furnace to cast ten bronze ingots; use bronze to craft upgraded tools.",
+                "Copper pickaxes unlock a defined group of moderate-grade minerals including Chalcopyrite, Bornite, Chalcocite, Covellite, Galena, Sphalerite, Bauxite and Fluorite. Bronze pickaxes unlock Hematite, Magnetite, Goethite, Quartz, Pyrite and Native Gold, preparing for later iron metallurgy. The clay furnace still cannot smelt iron."},
             {"05 - Placement and control keys", "F PREVIEW > R/Q TURN > F PLACE",
-                "Equip any placeable kit in your hotbar: campfire, furnace, wooden chest, or log cabin module. Press F to preview; cyan is valid and red is blocked. Turn with R/Q in 45-degree steps and press F to commit. Press X or Escape to cancel. Aim at a placed object and press X to dismantle. The chest must be empty first. Open a chest with B while looking at it. Otherwise B opens your original starter storage. The starter storage remains compatible with older saves. The Primitive Edge-Runner Crusher can be crafted in Construction from 12 Raw Stone, 8 Logs, 8 Sticks, and 4 Clay Soil. F previews and places it; V selects a raw ore batch, E loads up to 30 kg, hold R to crank, T collects the crushed ore, X dismantles an empty crusher. Harder ores require more turns.",
-                "Left-click excavation requires a shovel for dirt/clay and a pickaxe for stone. Crafting: C opens; Left/Right switches Survival, Metalwork and Construction; Up/Down selects recipes; 1-6 selects a visible recipe; PageUp/PageDown changes recipe pages; Enter or the CRAFT button makes an item. Click tabs and recipes with the mouse. Furnace: V selects ore; E loads or pours; R adds charcoal; T collects ingots. G guide, I inventory, P processing."},
+                "Equip any placeable kit in your hotbar: campfire, furnace, wooden chest, or log cabin module. Press F to preview; cyan is valid and red is blocked. Turn with R/Q in 45-degree steps and press F to commit. Press X or Escape to cancel. Aim at a placed object and press X to dismantle. The chest must be empty first. Open a chest with B while looking at it. Otherwise B opens your original starter storage. The starter storage remains compatible with older saves. The Primitive Edge-Runner Crusher can be crafted in Construction from 12 Raw Stone, 8 Logs, 8 Sticks, and 4 Clay Soil. F previews and places it; right-click or press E to open the crusher menu, select and load up to 30 kg of raw ore, click TURN CRANK or close the menu and hold R, then collect the finished ore from the menu; dismantle an empty crusher from the same menu. Harder ores require more turns.",
+                "Left-click excavation requires a shovel for dirt/clay and a pickaxe for stone. Crafting: C opens; Left/Right switches Survival, Metalwork and Construction; Up/Down selects recipes; 1-6 selects a visible recipe; PageUp/PageDown changes recipe pages; Enter or the CRAFT button makes an item. Click tabs and recipes with the mouse. Furnace: look at it and right-click (or E) to open its interaction menu. Load ore, add charcoal, pour molten metal and collect ingots are separate menu buttons. Two bars show fuel remaining and smelting progress. No shared load/pour key. G guide, I inventory, P processing."},
             {"06 - Build a wooden chest", "CRAFT A CHEST, STORE MATERIALS",
                 "Open crafting with C and switch to the Construction tab to select Wooden Chest: 8 Logs and 6 Sticks. Equip its kit on the hotbar, press F to preview and F to place. Aim at the chest and press B to open its independent 30-slot, 1400 kg inventory. Choose x1, x5, x10, Half or All for drag-and-drop transfers. Different chests hold different items, even after saving and loading.",
                 "To move a chest, empty it first and press X while aiming at it. You recover its chest kit. Press B away from a chest to access your existing starter storage."},
@@ -80,28 +80,28 @@ namespace industrial_frontier
         constexpr std::array<MetallurgyPage, 8> MetallurgyPages{{
             {"01 - Copper, tin and lead", "MINERALS, NOT GENERIC ORE",
                 "The ORES tab is grouped by metal. Select Copper, Tin or Lead to see exactly which real minerals contain the metal. The clay furnace can recover copper from Native Copper, Malachite, Azurite and Cuprite; tin from Cassiterite; and lead from Cerussite. The amount recovered depends on each batch's actual mineral fractions and chemical composition.",
-                "Cassiterite needs a higher mining tier; the copper pickaxe cannot mine it. Chalcopyrite, Bornite, Chalcocite, Covellite and iron-bearing hard ores need advanced metallurgy. Lead fumes and compounds are highly toxic in real life."},
+                "Copper pickaxes can mine Cassiterite to start the bronze age. Sulfide copper ores and iron minerals still need later metallurgy. Lead fumes and compounds are highly toxic in real life."},
             {"02 - Prepare charcoal", "CAMPFIRE > CHARCOAL",
-                "Build a campfire from 6 Raw Stone, 2 Wood Logs and 3 Wooden Sticks. Ignite with E, cover the burning fire with Clay Soil using R, and collect charcoal with R when finished. Each charcoal provides 45 seconds of clay furnace heat.",
+                "Build a campfire from 6 Raw Stone, 2 Wood Logs and 3 Wooden Sticks. Right-click or press E to open the campfire menu. Light with a log and stick, cover the fire with Clay Soil using COVER / COLLECT, then collect charcoal when ready. Each charcoal provides 45 seconds of clay furnace heat.",
                 "A large ore batch needs more charcoal; you can add several fuel units to the furnace."},
             {"03 - Furnace and casting molds", "CRAFTING EQUIPMENT",
                 "Press C to craft the Clay Furnace Kit: Clay Soil x20, Raw Stone x8, Sticks x6, Logs x4. Press F to preview, R/Q to rotate, then F again to place on level ground. A single Ingot Mold needs 6 Raw Stone and 8 Clay Soil. The Eight-Ingot Casting Tray needs 12 Raw Stone, 16 Clay Soil and 2 Sticks (recipe 10).",
                 "The mold is reusable and stays installed in the furnace. The casting tray holds up to 8 ingots at a time."},
             {"04 - Select and load real ore", "ONE CHARGE: YOUR SELECTED BATCH",
-                "Stand near the furnace with mined ore in inventory. Look at the furnace and press V to cycle ore batches; the HUD shows the selected mineral name and mass. Press E to load that entire selected batch when there is sufficient reservoir space. Press R to add charcoal. Smelting time increases with ore mass instead of using a 1 kg per-click limit.",
-                "Each batch yields a single supported metal based on its recoverable mineral content. Different molten metals cannot be mixed in the same furnace reservoir. If under 250 g of a metal remains, cool the furnace and press U to discard that unusable residue before switching metal types."},
-            {"05 - Cast ingots", "E TO CAST; T TO COLLECT",
-                "When at least 250 g of recovered metal is ready, press E while looking at the furnace. The first pour automatically installs an available mold from inventory, prioritizing the Eight-Ingot Casting Tray. The mold stays in the furnace while the metal cools for 30 seconds. Press T to collect the finished ingots directly into inventory. Press E again to refill the same mold.",
-                "A single mold casts 1 ingot. The casting tray casts up to 8 ingots in one pour, if enough recovered metal is available. Each ingot represents 250 g of recovered metal."},
+                "Stand near the furnace with ore in inventory. Right-click the furnace (or press E) to open its interaction menu, then use NEXT ORE BATCH and LOAD SELECTED ORE. ADD CHARCOAL is a separate button. The HUD has two dedicated bars: remaining fuel and smelting progress. Fuel is consumed while heating and smelting pauses if fuel runs out. Smelting time increases with ore mass instead of using a 1 kg per-click limit.",
+                "Each batch yields a single supported metal based on its recoverable mineral content. Different molten metals cannot be mixed in the same furnace reservoir. Exception: the BRONZE ALLOY action consumes already-cast copper and tin ingots and creates a separate bronze charge; it never combines molten copper and tin in the reservoir. If under 250 g of a metal remains, cool the furnace and use CLEAR METAL RESIDUE in the furnace menu before switching metal types."},
+            {"05 - Cast ingots", "MENU: POUR > COOL > COLLECT",
+                "When at least 250 g of recovered metal is ready, open the furnace menu and click POUR INTO MOLD. This action never loads ore. The first pour automatically installs an available mold from inventory, prioritizing the Eight-Ingot Casting Tray. The mold stays in the furnace while the metal cools for 30 seconds. Select COLLECT INGOTS / RECOVER MOLD after cooling, or pour another batch using the separate POUR action.",
+                "A single mold casts 1 ingot. The casting tray casts up to 8 ingots in one pour. Each ingot requires 250 g of recovered metal. If you have less than 250 g of tin ready, smelt another Cassiterite batch in the same furnace to accumulate enough tin. Finish or clear any copper remaining in that furnace before loading tin."},
             {"06 - Recover the mold", "REUSE CASTING EQUIPMENT",
-                "After collecting a casting batch, the emptied mold remains installed. Continue pressing E to cast from the remaining metal reservoir. When the furnace is unlit, has no active ore charge and no cast in progress, press T while facing it to retrieve your reusable mold or casting tray.",
-                "The mold is no longer transferred between hot, cooled and inventory states for each casting. Existing legacy hot Copper Molds can still complete and be collected."},
+                "After collecting a casting batch, the emptied mold remains installed. Select POUR INTO MOLD to cast from the remaining metal reservoir. When the furnace is unlit, has no active ore charge and no cast in progress, select COLLECT INGOTS / RECOVER MOLD to retrieve your reusable mold or casting tray.",
+                "The mold is no longer transferred between hot, cooled and inventory states for each casting. Existing legacy hot Copper Molds can still complete and be collected with T away from a furnace."},
             {"07 - Craft copper tools", "METALWORKING PROGRESSION",
-                "Copper Ingots enable the Copper Axe (2 ingots and 2 sticks), Copper Pickaxe (3 ingots and 2 sticks) and Copper Shovel (1 ingot and 2 sticks). A copper pickaxe unlocks several medium-grade minerals but not Cassiterite, Quartz, Hematite or Magnetite. Tin and Lead Ingots are new metallurgy outputs; recipes using them will come later.",
-                "The clay furnace is limited to suitable early non-sulfide metal-bearing minerals. Iron and sulfides require industrial upgrades."},
+                "Copper Ingots enable the Copper Axe (2 ingots and 2 sticks), Copper Pickaxe (3 ingots and 2 sticks) and Copper Shovel (1 ingot and 2 sticks). A copper pickaxe can mine Cassiterite for tin. At an empty clay furnace choose ALLOY BRONZE (9 COPPER + 1 TIN), add charcoal, wait for smelting to finish, then POUR and COLLECT bronze ingots in normal molds. Bronze tools cost 2 ingots for axe, 3 for pickaxe, 1 for shovel, plus 2 sticks each.",
+                "The bronze pickaxe unlocks Hematite, Magnetite and Goethite mining, but actual iron smelting will require the later bloomery. Bronze alloy uses 90% copper and 10% tin by ingot mass."},
             {"08 - Rivers, grinding and sluicing", "CRUSH > MILL > RIVER SEPARATION",
-                "Stage 10H-2: Main rivers meander through the terrain, tributaries join them, smaller channels split and reconnect, and some reaches widen into lakes. Flowing water has directional movement, while lakes have calmer surfaces. River placement and shoreline shapes are deterministic for each seed. Craft a Hand-Powered Ore Mill from 10 Raw Stone, 6 Logs, 8 Sticks and 2 Clay Soil. Place on level ground with F; select crushed ore with V, load E, hold R to grind and collect with T. The mill accepts crushed ore from all mining tiers, up to 25 kg. Craft a River Sluice with 8 Logs, 10 Sticks and 4 Raw Stone. It must be placed in flowing river water. Select ground ore with V, load up to 20 kg with E, then let the river current drive separation automatically. Collect concentrate and tailings with T. Press X to recover an empty machine.",
-                "Concentrates contain a higher percentage of recoverable heavy minerals than the original ground rock, while tailings retain unrecovered material. The sluice uses gravity separation, not chemical flotation, and is less efficient for lighter minerals. The existing P processing menu remains available for laboratory/prototype processing."}
+                "Stage 10H-2: Main rivers meander through the terrain, tributaries join them, smaller channels split and reconnect, and some reaches widen into lakes. Flowing water has directional movement, while lakes have calmer surfaces. River placement and shoreline shapes are deterministic for each seed. Craft a Hand-Powered Ore Mill from 10 Raw Stone, 6 Logs, 8 Sticks and 2 Clay Soil. Place on level ground with F; right-click or press E for menu actions; select and load crushed ore, click TURN CRANK or close the menu and hold R, then collect through the menu. The mill accepts crushed ore from all mining tiers, up to 25 kg. Craft a River Sluice with 8 Logs, 10 Sticks and 4 Raw Stone. It must be placed in flowing river water. Select ground ore and load up to 20 kg using the right-click menu, then let the river current drive separation automatically. Collect concentrate and tailings using the menu. The menu can also recover an empty machine.",
+                "Concentrates contain more recoverable heavy minerals; tailings retain unrecovered material. The clay furnace hides tailings and unsupported ore from its batch selector; these materials remain in inventory for future recovery, construction fill or reprocessing systems. Look at machines to see work progress and required actions. Hover over ores in inventory or storage to see the next processing step. When placing a sluice, its preview shows river current direction and speed. Other invalid placements explain likely obstacles such as terrain, nearby trees and machines. Machine progress and the furnace fuel/cooling display do not change processing recipes. The P menu remains a processing prototype."}
         }};
 
         template <std::size_t N>
@@ -724,7 +724,8 @@ namespace industrial_frontier
                 {
                     const std::string tier = IsStonePickaxeMineral(mineral->id) ?
                         "STONE" : IsCopperPickaxeMineral(mineral->id) ?
-                        "COPPER" : "ADVANCED";
+                        "COPPER" : IsBronzePickaxeMineral(mineral->id) ?
+                        "BRONZE" : "ADVANCED";
                     const bool primitive = IsPrimitiveCopperMineral(mineral->id) ||
                         mineral->id == "cassiterite" || mineral->id == "cerussite";
                     const std::string line = mineral->name +
@@ -765,12 +766,14 @@ namespace industrial_frontier
                 }
                 const bool stone = IsStonePickaxeMineral(mineral.id);
                 const bool copper = IsCopperPickaxeMineral(mineral.id);
+                const bool bronze = IsBronzePickaxeMineral(mineral.id);
                 y = Labeled(ui, "MINING TOOL TIER",
                     stone ? "STONE PICKAXE OR BETTER" :
                     copper ? "COPPER PICKAXE OR BETTER" :
+                    bronze ? "BRONZE PICKAXE OR BETTER" :
                     "ADVANCED PICKAXE REQUIRED (NOT YET AVAILABLE)",
                     x, y, contentWidth, detailBottom,
-                    stone || copper ? Planned : Muted);
+                    stone || copper || bronze ? Planned : Muted);
                 if (IsPrimitiveCopperMineral(mineral.id))
                     y = Labeled(ui, "EARLY SMELTING",
                         "ACCEPTED BY CLAY FURNACE", x, y,

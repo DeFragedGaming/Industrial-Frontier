@@ -5,19 +5,54 @@
 #include <memory>
 #include <string>
 #include <cstdint>
+#include <array>
+#include <vector>
 #include "industrial_frontier/save/SaveManager.hpp"
 #include "industrial_frontier/resources/OreProcessing.hpp"
 #include "industrial_frontier/resources/PlayerInventory.hpp"
 #include "industrial_frontier/resources/StorageTransfer.hpp"
+#include "industrial_frontier/ui/MachineContextState.hpp"
 
 namespace industrial_frontier
 {
+    struct HUDMapOre
+    {
+        float offsetX = 0.0f;
+        float offsetZ = 0.0f;
+        std::string symbol;
+    };
+
+    struct WorldMapState
+    {
+        bool ready = false;
+        float playerX = 0.0f;
+        float playerZ = 0.0f;
+        float playerYawDegrees = 0.0f;
+        float centerX = 0.0f;
+        float centerZ = 0.0f;
+        std::string biomeName;
+        std::uint64_t revision = 0;
+        std::shared_ptr<const std::vector<std::uint8_t>> pixels;
+        std::vector<HUDMapOre> ores;
+    };
+
+    constexpr int HUDMinimapResolution = 41;
+    constexpr float HUDMinimapWorldRadius = 96.0f;
+
     struct HUDWorldState
     {
         float x = 0.0f;
         float y = 0.0f;
         float z = 0.0f;
+        float playerYawDegrees = 0.0f;
         bool grounded = false;
+        bool minimapReady = false;
+        float minimapYawDegrees = -90.0f;
+        std::uint64_t minimapRevision = 0;
+        std::shared_ptr<const std::vector<std::uint8_t>> minimapPixels;
+        std::string biomeName;
+        std::array<std::uint32_t, HUDMinimapResolution * HUDMinimapResolution> minimapTerrain{};
+        std::vector<HUDMapOre> minimapOres;
         bool terrainUpdating = false;
         std::size_t loadedChunks = 0;
         bool hasTarget = false;
@@ -31,6 +66,26 @@ namespace industrial_frontier
         int miningHitsRequired = 0;
         std::string miningName;
         std::string miningFeedback;
+        std::string resourceNotice;
+        float noticeOpacity = 0.0f;
+        bool furnaceTarget = false;
+        float furnaceFuelRatio = 0.0f;
+        std::string furnaceFuelLabel;
+        std::string furnaceSelectedOre;
+        float furnaceSmeltRatio = 0.0f;
+        std::string furnaceSmeltLabel;
+        bool furnaceCanLoad = false;
+        bool furnaceCanFuel = false;
+        bool furnaceCanPour = false;
+        bool furnaceCanCollect = false;
+        bool furnaceCanClear = false;
+        bool furnaceCanCycle = false;
+        bool machineProgressActive = false;
+        float machineProgress = 0.0f;
+        std::string machineProgressLabel;
+        std::string placementHint;
+        std::string currentHint;
+        bool treeChopping = false;
     };
 
     class Renderer
@@ -92,6 +147,19 @@ namespace industrial_frontier
         bool CancelPlacementPreview();
         bool HasPlacementPreview() const;
         void ReportNoDismantleTarget();
+        bool HasMachineTarget() const;
+        void ReportMachineMenuMiss();
+        void ReportMachineMenuStateFailure();
+        InteractionMachine PinMachineTarget();
+        void UnpinMachineTarget();
+        bool GetMachineContextState(MachineContextState& state) const;
+        bool CrankPinnedMachineOnce();
+        bool HasFurnaceTarget() const;
+        bool PinFurnaceTarget();
+        void UnpinFurnaceTarget();
+        bool LoadSelectedFurnaceOre();
+        bool AlloyBronzeAtFurnace();
+        bool PourClayFurnace();
         bool InteractClayFurnace();
         bool CycleFurnaceOre();
         bool DiscardFurnaceResidue();
@@ -111,6 +179,7 @@ namespace industrial_frontier
         bool CraftPrimitive(const std::string& recipeId, std::string& message);
         void UpdateOreMining(float deltaTime);
         bool GetHUDWorldState(HUDWorldState& state) const;
+        bool GetWorldMapState(WorldMapState& state) const;
         bool GetInventoryState(InventoryState& state) const;
         bool DiscardInventorySlot(std::size_t slot);
         bool TransferStorageItem(PlayerInventory& storage,

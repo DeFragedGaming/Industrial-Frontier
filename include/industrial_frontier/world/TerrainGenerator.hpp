@@ -4,6 +4,19 @@
 
 namespace industrial_frontier
 {
+    enum class WorldBiome : std::uint8_t
+    {
+        Grassland = 0,
+        Woodland = 1,
+        DrySteppe = 2,
+        RiverValley = 3,
+        RockyFoothills = 4,
+        Highlands = 5,
+        Alpine = 6
+    };
+
+    const char* WorldBiomeName(WorldBiome biome);
+
     struct TerrainSettings
     {
         int seed = 12345;
@@ -54,6 +67,7 @@ namespace industrial_frontier
 
         float GetHeight(float worldX, float worldZ) const;
         float GetNaturalHeight(float worldX, float worldZ) const;
+        WorldBiome GetBiome(float worldX, float worldZ) const;
         float GetRiverSurfaceHeight(float worldX, float worldZ) const;
         bool GetRiverWater(float x, float z, float& surfaceY,
             float& flowX, float& flowZ, float& speed) const;

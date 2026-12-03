@@ -532,3 +532,99 @@ target_include_directories(IndustrialFrontierRiverNetworkTest PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME IndustrialFrontier_RiverNetwork
     COMMAND IndustrialFrontierRiverNetworkTest)
+
+add_executable(IndustrialFrontierStage10HIconHarvestHUDTest
+    tests/Stage10HIconHarvestHUDSmoke.cpp
+)
+target_include_directories(IndustrialFrontierStage10HIconHarvestHUDTest PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME IndustrialFrontier_IconHarvestHUD
+    COMMAND IndustrialFrontierStage10HIconHarvestHUDTest
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/data/minerals.tsv")
+
+add_executable(IndustrialFrontierTransparentIconTest
+    tests/Stage10HTransparentIconsSmoke.cpp
+)
+target_include_directories(IndustrialFrontierTransparentIconTest PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME IndustrialFrontier_TransparentIcons
+    COMMAND IndustrialFrontierTransparentIconTest
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/data/minerals.tsv")
+
+add_executable(IndustrialFrontierStage10H2PolishTest
+    tests/Stage10H2PolishSmoke.cpp
+)
+target_include_directories(IndustrialFrontierStage10H2PolishTest PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME IndustrialFrontier_Stage10H2Polish
+    COMMAND IndustrialFrontierStage10H2PolishTest)
+
+add_executable(IndustrialFrontierFurnaceContextTest
+    tests/FurnaceContextSmoke.cpp
+)
+target_include_directories(IndustrialFrontierFurnaceContextTest PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME IndustrialFrontier_FurnaceContext
+    COMMAND IndustrialFrontierFurnaceContextTest)
+
+add_executable(IndustrialFrontierFurnaceOreSelectionTest
+    tests/FurnaceOreSelectionSmoke.cpp
+)
+target_include_directories(IndustrialFrontierFurnaceOreSelectionTest PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME IndustrialFrontier_FurnaceOreSelection
+    COMMAND IndustrialFrontierFurnaceOreSelectionTest)
+
+add_executable(IndustrialFrontierMachineContextTest
+    tests/MachineContextSmoke.cpp)
+target_include_directories(IndustrialFrontierMachineContextTest PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME IndustrialFrontier_MachineContext
+    COMMAND IndustrialFrontierMachineContextTest)
+
+add_executable(IndustrialFrontierMachineTargetingTest
+    tests/MachineMenuTargetingSmoke.cpp)
+target_include_directories(IndustrialFrontierMachineTargetingTest PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME IndustrialFrontier_MachineTargeting
+    COMMAND IndustrialFrontierMachineTargetingTest)
+
+add_executable(IndustrialFrontierBronzeTierTest
+    tests/BronzeTierSmoke.cpp
+    src/resources/EarlyMetallurgy.cpp
+    src/resources/PlayerInventory.cpp
+    src/resources/MineralDatabase.cpp
+    src/resources/OreAssay.cpp
+    src/resources/GeologyGenerator.cpp
+    src/world/TerrainGenerator.cpp
+    src/world/VoxelTerrain.cpp
+    src/world/VoxelMesher.cpp
+)
+target_include_directories(IndustrialFrontierBronzeTierTest PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME IndustrialFrontier_BronzeTier
+    COMMAND IndustrialFrontierBronzeTierTest)
+
+add_executable(IndustrialFrontierBiomeOreMinimapTest
+    tests/BiomeOreMinimapSmoke.cpp
+    src/resources/GeologyGenerator.cpp
+    src/resources/MineralDatabase.cpp
+    src/world/TerrainGenerator.cpp
+    src/world/VoxelTerrain.cpp
+)
+target_include_directories(IndustrialFrontierBiomeOreMinimapTest PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME IndustrialFrontier_BiomeOreMinimap
+    COMMAND IndustrialFrontierBiomeOreMinimapTest
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/data/minerals.tsv")
+
+add_executable(IndustrialFrontierWorldMapTest
+    tests/WorldMapSmoke.cpp
+    src/world/TerrainGenerator.cpp
+)
+target_include_directories(IndustrialFrontierWorldMapTest PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME IndustrialFrontier_WorldMap
+    COMMAND IndustrialFrontierWorldMapTest)

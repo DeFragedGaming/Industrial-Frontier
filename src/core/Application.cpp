@@ -1,5 +1,6 @@
 
 #include "industrial_frontier/Application.hpp"
+#include "industrial_frontier/ui/WorldMapOverlay.hpp"
 #include "industrial_frontier/resources/PrimitiveItems.hpp"
 
 #include <SDL3/SDL.h>
@@ -260,6 +261,7 @@ namespace industrial_frontier
         m_renderer.SetCinematicMode(true);
         m_renderer.UpdateCinematic(0.0f, false, 0.0f);
 
+        SDL_SetWindowTitle(m_window, "Industrial Frontier | Machine Interaction Fix 10I");
         m_initialized = true;
         m_lastFrameTime = SDL_GetPerformanceCounter();
 
@@ -272,8 +274,9 @@ namespace industrial_frontier
             << "Escape: Pause / Resume\n"
             << "I: Inventory | G: Field Guide | P: Processing bench\n"
             << "C: Craft | F: Preview selected placement kit\n"
-            << "E: Gather / Load selected full ore batch / Cast metal\n"
-            << "V: Select furnace ore batch | R: Fuel | T: Collect | U: Purge residue\n"
+            << "MACHINE INTERACTION MENU ACTIVE\n"
+            << "Right click: Furnace, crusher, mill, sluice, campfire\n"
+            << "E: Open machine / gather | Crank buttons: turn once\n"
             << "B: Open aimed chest or starter stash | R/Q: Rotate preview\n"
             << "F: Confirm | X: Dismantle or cancel preview\n";
 
@@ -325,16 +328,23 @@ namespace industrial_frontier
         WorldSave world;
         CommitActiveChest();
         if (!m_renderer.CaptureWorld(world))
+        {
+            m_autosaveElapsed = 1740.0f;
+            m_gameHUD.ReportSaveStatus(false);
             return false;
+        }
         CaptureStorageLayout(world);
         std::string error;
         if (!m_saveManager.SaveAutosave(world, error))
         {
             std::cerr << "Autosave failed: " << error << '\n';
+            m_autosaveElapsed = 1740.0f;
+            m_gameHUD.ReportSaveStatus(false);
             return false;
         }
         m_autosaveElapsed = 0.0f;
         RefreshSaveSlots();
+        m_gameHUD.ReportSaveStatus(true);
         return true;
     }
 
@@ -380,6 +390,7 @@ namespace industrial_frontier
         m_guideOpen = false;
         m_processingOpen = false;
         m_craftingOpen = false;
+        m_worldMapOpen = false;
         m_fieldGuide.Reset();
         SDL_StopTextInput(m_window);
         m_saveOverlay.Close();
@@ -540,6 +551,7 @@ namespace industrial_frontier
         m_guideOpen = false;
         m_processingOpen = false;
         m_craftingOpen = false;
+        m_worldMapOpen = false;
         m_fieldGuide.Reset();
         m_worldActive = true;
         m_worldPlayed = false;
@@ -603,6 +615,8 @@ namespace industrial_frontier
 
             case MenuAction::MainMenu:
                 SaveAutomatic();
+                if (m_machineMenuOpen)
+                    CloseMachineMenu();
                 m_inventoryOpen = false;
                 m_storageOpen = false;
                 m_dragStart = {};
@@ -654,6 +668,163 @@ namespace industrial_frontier
             case MenuAction::None:
                 break;
         }
+    }
+
+    void Application::OpenMachineMenu()
+    {
+        if (!m_gameFlow.IsPlaying() || m_inventoryOpen || m_storageOpen ||
+            m_guideOpen || m_processingOpen || m_craftingOpen ||
+            m_seedOverlay.IsOpen() || m_saveOverlay.IsOpen() ||
+            m_renderer.HasPlacementPreview())
+            return;
+        m_machineMenuKind = m_renderer.PinMachineTarget();
+        if (m_machineMenuKind == InteractionMachine::None)
+        {
+            m_renderer.ReportMachineMenuMiss();
+            return;
+        }
+        MachineContextState initialState{};
+        if (!m_renderer.GetMachineContextState(initialState) ||
+            initialState.kind != m_machineMenuKind)
+        {
+            m_renderer.ReportMachineMenuStateFailure();
+            m_renderer.UnpinMachineTarget();
+            m_machineMenuKind = InteractionMachine::None;
+            return;
+        }
+        m_machineMenuOpen = true;
+        m_machineDismantleArmed = false;
+        m_machineMenuFeedback.clear();
+        SetMouseCapture(false);
+    }
+
+    void Application::CloseMachineMenu()
+    {
+        m_machineMenuOpen = false;
+        m_machineDismantleArmed = false;
+        m_machineMenuKind = InteractionMachine::None;
+        m_machineMenuFeedback.clear();
+        m_renderer.UnpinMachineTarget();
+        if (m_gameFlow.IsPlaying())
+            SetMouseCapture(true);
+    }
+
+    void Application::RunMachineMenuAction(MachineMenuAction action)
+    {
+        if (!m_machineMenuOpen || action == MachineMenuAction::None)
+            return;
+        if (action == MachineMenuAction::Close)
+        {
+            CloseMachineMenu();
+            return;
+        }
+        MachineContextState state{};
+        if (!m_renderer.GetMachineContextState(state) ||
+            state.kind != m_machineMenuKind)
+        {
+            m_renderer.ReportMachineMenuStateFailure();
+            CloseMachineMenu();
+            return;
+        }
+        if (action != MachineMenuAction::Dismantle)
+            m_machineDismantleArmed = false;
+        if (!MachineContextMenu::Enabled(action, state))
+        {
+            m_machineMenuFeedback =
+                MachineContextMenu::UnavailableReason(action, state);
+            return;
+        }
+        m_machineMenuFeedback.clear();
+        switch (action)
+        {
+            case MachineMenuAction::Load:
+                if (state.kind == InteractionMachine::Furnace)
+                    m_renderer.LoadSelectedFurnaceOre();
+                else if (state.kind == InteractionMachine::Crusher)
+                    m_renderer.LoadOreCrusher();
+                else
+                    m_renderer.LoadPrimitiveMachine();
+                break;
+            case MachineMenuAction::Fuel:
+                m_renderer.FuelClayFurnace();
+                break;
+            case MachineMenuAction::Alloy:
+                m_renderer.AlloyBronzeAtFurnace();
+                break;
+            case MachineMenuAction::Pour:
+                m_renderer.PourClayFurnace();
+                break;
+            case MachineMenuAction::Collect:
+                switch (state.kind)
+                {
+                    case InteractionMachine::Furnace:
+                        m_renderer.CollectCooledCopper();
+                        break;
+                    case InteractionMachine::Crusher:
+                        m_renderer.CollectOreCrusher();
+                        break;
+                    case InteractionMachine::Mill:
+                    case InteractionMachine::Sluice:
+                        m_renderer.CollectPrimitiveMachine();
+                        break;
+                    case InteractionMachine::Campfire:
+                        m_renderer.CollectCampfireCharcoal();
+                        break;
+                    case InteractionMachine::None:
+                        break;
+                }
+                break;
+            case MachineMenuAction::Cycle:
+                if (state.kind == InteractionMachine::Furnace)
+                    m_renderer.CycleFurnaceOre();
+                else if (state.kind == InteractionMachine::Crusher)
+                    m_renderer.CycleCrusherOre();
+                else
+                    m_renderer.CyclePrimitiveMachineOre();
+                break;
+            case MachineMenuAction::Clear:
+                m_renderer.DiscardFurnaceResidue();
+                break;
+            case MachineMenuAction::Crank:
+                m_renderer.CrankPinnedMachineOnce();
+                break;
+            case MachineMenuAction::Interact:
+                m_renderer.InteractCampfire();
+                break;
+            case MachineMenuAction::Dismantle:
+                if (!m_machineDismantleArmed)
+                {
+                    m_machineDismantleArmed = true;
+                    m_machineMenuFeedback = "CLICK DISMANTLE AGAIN TO CONFIRM";
+                    return;
+                }
+                m_machineDismantleArmed = false;
+                switch (state.kind)
+                {
+                    case InteractionMachine::Furnace:
+                        m_renderer.DismantleClayFurnaceAtCrosshair();
+                        break;
+                    case InteractionMachine::Crusher:
+                        m_renderer.DismantleOreCrusher();
+                        break;
+                    case InteractionMachine::Mill:
+                    case InteractionMachine::Sluice:
+                        m_renderer.DismantlePrimitiveMachine();
+                        break;
+                    case InteractionMachine::Campfire:
+                        m_renderer.DismantleCampfireAtCrosshair();
+                        break;
+                    case InteractionMachine::None:
+                        break;
+                }
+                break;
+            case MachineMenuAction::Close:
+            case MachineMenuAction::None:
+                break;
+        }
+        MachineContextState after{};
+        if (!m_renderer.GetMachineContextState(after))
+            CloseMachineMenu();
     }
 
     void Application::ToggleProcessing()
@@ -890,6 +1061,15 @@ namespace industrial_frontier
         }
     }
 
+    void Application::ToggleWorldMap()
+    {
+        m_worldMapOpen = !m_worldMapOpen;
+        SetMouseCapture(!m_worldMapOpen);
+        m_mouseDeltaX = 0.0f;
+        m_mouseDeltaY = 0.0f;
+        m_jumpRequested = false;
+    }
+
     void Application::HandleEvent(const SDL_Event& event)
     {
         if (event.type == SDL_EVENT_TEXT_INPUT && m_seedOverlay.IsOpen())
@@ -933,6 +1113,28 @@ namespace industrial_frontier
                 if (m_saveOverlay.IsOpen())
                 {
                     HandleSaveAction(m_saveOverlay.KeyDown(key));
+                    break;
+                }
+
+                if (m_worldMapOpen)
+                {
+                    if (key == SDL_SCANCODE_M || key == SDL_SCANCODE_ESCAPE)
+                        ToggleWorldMap();
+                    break;
+                }
+
+                if (state == GameState::Playing && key == SDL_SCANCODE_M &&
+                    !m_guideOpen && !m_processingOpen && !m_inventoryOpen &&
+                    !m_storageOpen && !m_craftingOpen && !m_machineMenuOpen)
+                {
+                    ToggleWorldMap();
+                    break;
+                }
+
+                if (m_machineMenuOpen)
+                {
+                    if (key == SDL_SCANCODE_ESCAPE || key == SDL_SCANCODE_E)
+                        CloseMachineMenu();
                     break;
                 }
 
@@ -981,6 +1183,15 @@ namespace industrial_frontier
                             m_craftingMessage);
                     break;
                 }
+                if (state == GameState::Playing && key == SDL_SCANCODE_E &&
+                    !m_inventoryOpen && !m_storageOpen && !m_guideOpen &&
+                    !m_processingOpen && !m_craftingOpen &&
+                    !m_renderer.HasPlacementPreview() &&
+                    m_renderer.HasMachineTarget())
+                {
+                    OpenMachineMenu();
+                    break;
+                }
                 if (state == GameState::Playing && m_mouseCaptured &&
                     !m_inventoryOpen && !m_storageOpen && !m_guideOpen &&
                     !m_processingOpen && !m_craftingOpen)
@@ -1009,7 +1220,7 @@ namespace industrial_frontier
                         if (m_renderer.HasOreCrusherTarget() ||
                             m_renderer.HasPrimitiveMachineTarget())
                             break;
-                        if (!m_renderer.FuelClayFurnace())
+                        if (!m_renderer.HasFurnaceTarget())
                             m_renderer.CollectCampfireCharcoal();
                         break;
                     }
@@ -1018,27 +1229,21 @@ namespace industrial_frontier
                         if (!m_renderer.DismantlePrimitiveMachine() &&
                             !m_renderer.DismantleOreCrusher() &&
                             !m_renderer.DismantleBuildStructureAtCrosshair() &&
-                            !m_renderer.DismantleClayFurnaceAtCrosshair() &&
                             !m_renderer.DismantleCampfireAtCrosshair())
                             m_renderer.ReportNoDismantleTarget();
                         break;
                     }
-                    if (key == SDL_SCANCODE_U)
-                    {
-                        m_renderer.DiscardFurnaceResidue();
-                        break;
-                    }
                     if (key == SDL_SCANCODE_V)
                     {
-                        if (!m_renderer.CyclePrimitiveMachineOre() &&
-                            !m_renderer.CycleCrusherOre())
-                            m_renderer.CycleFurnaceOre();
+                        if (!m_renderer.CyclePrimitiveMachineOre())
+                            m_renderer.CycleCrusherOre();
                         break;
                     }
                     if (key == SDL_SCANCODE_T)
                     {
                         if (!m_renderer.CollectPrimitiveMachine() &&
-                            !m_renderer.CollectOreCrusher())
+                            !m_renderer.CollectOreCrusher() &&
+                            !m_renderer.HasFurnaceTarget())
                             m_renderer.CollectCooledCopper();
                         break;
                     }
@@ -1046,7 +1251,6 @@ namespace industrial_frontier
                     {
                         if (!m_renderer.LoadPrimitiveMachine() &&
                             !m_renderer.LoadOreCrusher() &&
-                            !m_renderer.InteractClayFurnace() &&
                             !m_renderer.InteractCampfire())
                             m_renderer.GatherTarget();
                         break;
@@ -1256,6 +1460,54 @@ namespace industrial_frontier
 
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
             {
+                if (m_worldMapOpen)
+                    break;
+                if (m_machineMenuOpen)
+                {
+                    if (event.button.button == SDL_BUTTON_RIGHT)
+                    {
+                        CloseMachineMenu();
+                        break;
+                    }
+                    if (event.button.button == SDL_BUTTON_LEFT)
+                    {
+                        int windowWidth = 1;
+                        int windowHeight = 1;
+                        SDL_GetWindowSize(m_window, &windowWidth, &windowHeight);
+                        float pointerX = event.button.x;
+                        float pointerY = event.button.y;
+                        SDL_GetMouseState(&pointerX, &pointerY);
+                        const float x = pointerX *
+                            static_cast<float>(m_viewportWidth) /
+                            static_cast<float>(std::max(windowWidth, 1));
+                        const float y = pointerY *
+                            static_cast<float>(m_viewportHeight) /
+                            static_cast<float>(std::max(windowHeight, 1));
+                        const auto action = MachineContextMenu::Hit(
+                            m_viewportWidth, m_viewportHeight,
+                            m_machineMenuKind, x, y);
+                        if (action != MachineMenuAction::None)
+                            RunMachineMenuAction(action);
+                        else if (!MachineContextMenu::Contains(
+                            m_viewportWidth, m_viewportHeight,
+                            m_machineMenuKind, x, y))
+                            CloseMachineMenu();
+                    }
+                    break;
+                }
+                if (event.button.button == SDL_BUTTON_RIGHT &&
+                    m_gameFlow.IsPlaying() &&
+                    !m_inventoryOpen && !m_storageOpen && !m_processingOpen &&
+                    !m_craftingOpen && !m_guideOpen &&
+                    !m_seedOverlay.IsOpen() && !m_saveOverlay.IsOpen())
+                {
+                    if (m_renderer.HasPlacementPreview())
+                        m_renderer.ReportMachineMenuMiss();
+                    else
+                        OpenMachineMenu();
+                    break;
+                }
+
                 if (m_seedOverlay.IsOpen())
                 {
                     if (event.button.button == SDL_BUTTON_LEFT)
@@ -1501,6 +1753,8 @@ namespace industrial_frontier
             }
 
             case SDL_EVENT_MOUSE_WHEEL:
+                if (m_worldMapOpen)
+                    break;
                 if (m_guideOpen)
                 {
                     m_fieldGuide.Wheel(event.wheel.y, m_mineralDatabase,
@@ -1659,7 +1913,8 @@ namespace industrial_frontier
                     keyboardState[SDL_SCANCODE_RSHIFT];
 
                 if (!m_inventoryOpen && !m_storageOpen && !m_guideOpen &&
-                    !m_processingOpen && !m_craftingOpen)
+                    !m_processingOpen && !m_craftingOpen && !m_machineMenuOpen &&
+                    !m_worldMapOpen)
                 {
                     m_renderer.UpdatePlayer(
                         deltaTime,
@@ -1753,7 +2008,7 @@ namespace industrial_frontier
             if (m_gameFlow.IsPlaying())
             {
                 HUDWorldState hudWorld{};
-                if (m_renderer.GetHUDWorldState(hudWorld))
+                if (!m_worldMapOpen && m_renderer.GetHUDWorldState(hudWorld))
                 {
                     m_gameHUD.Render(
                         m_uiRenderer,
@@ -1811,6 +2066,30 @@ namespace industrial_frontier
                 {
                     m_fieldGuide.Render(m_uiRenderer, m_mineralDatabase,
                         m_fieldGuideCatalog, m_viewportWidth, m_viewportHeight);
+                }
+                if (m_worldMapOpen)
+                {
+                    WorldMapState mapState{};
+                    if (m_renderer.GetWorldMapState(mapState))
+                        WorldMapOverlay::Render(m_uiRenderer, mapState,
+                            m_viewportWidth, m_viewportHeight);
+                }
+                if (m_machineMenuOpen)
+                {
+                    MachineContextState machineState{};
+                    if (m_renderer.GetMachineContextState(machineState) &&
+                        machineState.kind == m_machineMenuKind)
+                    {
+                        MachineContextMenu::Render(m_uiRenderer, machineState,
+                            m_viewportWidth, m_viewportHeight,
+                            m_mouseX, m_mouseY, m_machineMenuFeedback,
+                            m_machineDismantleArmed);
+                    }
+                    else
+                    {
+                        m_renderer.ReportMachineMenuStateFailure();
+                        CloseMachineMenu();
+                    }
                 }
             }
             else

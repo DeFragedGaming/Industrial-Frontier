@@ -1,10 +1,18 @@
+#include "industrial_frontier/ui/TerrainMinimap.hpp"
+#include "industrial_frontier/ui/WorldTerrainMap.hpp"
 
 #include "industrial_frontier/renderer/Renderer.hpp"
+#include "industrial_frontier/renderer/MachineMenuTargeting.hpp"
 #include "industrial_frontier/forest/ForestGenerator.hpp"
+#include "industrial_frontier/forest/TreeHarvestDrops.hpp"
+#include "industrial_frontier/ui/PolishHelpers.hpp"
 #include "industrial_frontier/renderer/CampfireVisuals.hpp"
 #include "industrial_frontier/resources/Campfire.hpp"
 #include "industrial_frontier/resources/CampfireDismantle.hpp"
 #include "industrial_frontier/resources/EarlyMetallurgy.hpp"
+#include "industrial_frontier/resources/BronzeMetallurgy.hpp"
+#include "industrial_frontier/resources/FurnaceCastingStatus.hpp"
+#include "industrial_frontier/resources/FurnaceOreSelection.hpp"
 #include "industrial_frontier/renderer/ClayFurnaceVisuals.hpp"
 #include "industrial_frontier/renderer/BuildStructureVisuals.hpp"
 #include "industrial_frontier/renderer/OreCrusherVisuals.hpp"
@@ -20,6 +28,7 @@
 #include "industrial_frontier/resources/OreAssay.hpp"
 #include "industrial_frontier/renderer/Shader.hpp"
 #include "industrial_frontier/world/TerrainWorld.hpp"
+#include "industrial_frontier/world/TerrainGenerator.hpp"
 #include "industrial_frontier/world/TerrainGenerationWorker.hpp"
 
 #include <SDL3/SDL.h>
@@ -118,6 +127,11 @@ namespace industrial_frontier
             }
 
             return Multiply(value, 1.0f / length);
+        }
+
+        float Saturate(float value)
+        {
+            return std::clamp(value, 0.0f, 1.0f);
         }
 
         float SmoothStep(float value)
@@ -382,6 +396,25 @@ namespace industrial_frontier
         const MineralDatabase* mineralDatabase = nullptr;
         float moldCoolingSeconds = 0.0f;
         std::size_t selectedFurnaceOre = 0;
+        mutable std::uint64_t minimapUpdatedMs = 0;
+        mutable float minimapSampleX = 0.0f;
+        mutable float minimapSampleZ = 0.0f;
+        mutable std::array<std::uint32_t, HUDMinimapResolution * HUDMinimapResolution> minimapTerrainCache{};
+        mutable std::shared_ptr<const std::vector<std::uint8_t>> minimapPixelsCache;
+        mutable std::uint64_t minimapRevision = 0;
+        mutable std::vector<HUDMapOre> minimapOresCache;
+        mutable std::uint64_t worldMapUpdatedMs = 0;
+        mutable float worldMapSampleX = 0.0f;
+        mutable float worldMapSampleZ = 0.0f;
+        mutable std::shared_ptr<const std::vector<std::uint8_t>> worldMapPixelsCache;
+        mutable std::uint64_t worldMapRevision = 0;
+        mutable std::vector<HUDMapOre> worldMapOresCache;
+        std::uint64_t pinnedFurnaceId = 0;
+        std::uint64_t pinnedCrusherId = 0;
+        std::uint64_t pinnedProcessingId = 0;
+        std::uint64_t pinnedCampfireId = 0;
+        InteractionMachine pinnedMachineKind = InteractionMachine::None;
+        std::unordered_map<std::uint64_t, float> furnaceSmeltBaseline;
         GPUChunk furnaceProps{};
         GPUChunk furnaceFlames{};
         GPUChunk furnaceSmoke{};
@@ -546,6 +579,13 @@ namespace industrial_frontier
 
         const CampfireState* TraceCampfire(float reach) const
         {
+            if (pinnedCampfireId != 0)
+            {
+                for (const auto& fire : campfires.Fires())
+                    if (fire.id == pinnedCampfireId)
+                        return &fire;
+                return nullptr;
+            }
             const Vec3 ray = Normalize(playerCameraForward);
             const Vec3 origin = playerCameraPosition;
             const CampfireState* selected = nullptr;
@@ -600,23 +640,30 @@ namespace industrial_frontier
 
         const ClayFurnaceState* TraceFurnace(float reach) const
         {
+            if (pinnedFurnaceId != 0)
+                return furnaces.Find(pinnedFurnaceId);
             const Vec3 ray = Normalize(playerCameraForward);
             const Vec3 origin = playerCameraPosition;
             const ClayFurnaceState* chosen = nullptr;
-            float nearest = std::min(reach, TraceVoxelDistance(reach) + 0.35f);
+            float nearest = std::min(reach, TraceVoxelDistance(reach) + 0.5f);
+            constexpr float radius = 1.3f;
             for (const auto& furnace : furnaces.Furnaces())
             {
-                const Vec3 center{furnace.x,furnace.y+1.0f,furnace.z};
-                const Vec3 delta = Subtract(center,origin);
-                const float t=Dot(delta,ray);
-                if (t <= 0.1f || t > nearest)
+                const Vec3 center{furnace.x, furnace.y + 1.02f, furnace.z};
+                const Vec3 delta = Subtract(center, origin);
+                const float along = Dot(delta, ray);
+                if (along < -radius || along > reach + radius)
                     continue;
-                const Vec3 projected=Add(origin,Multiply(ray,t));
-                const Vec3 separation=Subtract(center,projected);
-                if (Dot(separation,separation) <= 0.9f*0.9f)
+                const float separationSquared = Dot(delta, delta) - along * along;
+                if (separationSquared > radius * radius)
+                    continue;
+                const float entry = std::max(0.0f,
+                    along - std::sqrt(std::max(0.0f,
+                        radius * radius - separationSquared)));
+                if (entry < nearest)
                 {
-                    chosen=&furnace;
-                    nearest=t;
+                    chosen = &furnace;
+                    nearest = entry;
                 }
             }
             return chosen;
@@ -624,6 +671,8 @@ namespace industrial_frontier
 
         const OreCrusherState* TraceCrusher(float reach) const
         {
+            if (pinnedCrusherId != 0)
+                return crushers.Find(pinnedCrusherId);
             const Vec3 ray = Normalize(playerCameraForward);
             const Vec3 origin = playerCameraPosition;
             const OreCrusherState* chosen = nullptr;
@@ -648,6 +697,8 @@ namespace industrial_frontier
 
         const PrimitiveMachineState* TracePrimitiveMachine(float reach) const
         {
+            if (pinnedProcessingId != 0)
+                return processingMachines.Find(pinnedProcessingId);
             const Vec3 ray=Normalize(playerCameraForward);
             const Vec3 origin=playerCameraPosition;
             const PrimitiveMachineState* selected=nullptr;
@@ -669,6 +720,130 @@ namespace industrial_frontier
             return selected;
         }
 
+        struct MenuTarget
+        {
+            InteractionMachine kind = InteractionMachine::None;
+            std::uint64_t id = 0;
+            float distance = 1000.0f;
+        };
+
+        MenuTarget TraceMenuTarget() const
+        {
+            MenuTarget selected{};
+            const Vec3 forward = Normalize(playerCameraForward);
+            constexpr float reach = 6.5f;
+            const MachineTargetRay ray{
+                playerCameraPosition.x, playerCameraPosition.y,
+                playerCameraPosition.z, forward.x, forward.y, forward.z};
+
+            const auto consider = [&](InteractionMachine kind,
+                std::uint64_t id, const MachineTargetBounds& bounds,
+                bool hudMatched)
+            {
+                float distance = MachineMenuTargeting::IntersectionDistance(
+                    ray, bounds, reach);
+                int priority = 0;
+                if (distance < 0.0f && hudMatched)
+                {
+                    const Vec3 toCenter{
+                        bounds.x - playerCameraPosition.x,
+                        bounds.y + 0.5f * (bounds.minY + bounds.maxY) -
+                            playerCameraPosition.y,
+                        bounds.z - playerCameraPosition.z};
+                    const float along = Dot(toCenter, forward);
+                    if (along > 0.1f && along <= reach)
+                    {
+                        distance = along;
+                        priority = 1;
+                    }
+                }
+                if (distance < 0.0f)
+                {
+                    distance = MachineMenuTargeting::AssistedDistance(
+                        ray, bounds, reach);
+                    priority = 2;
+                }
+                if (distance < 0.0f)
+                    return;
+                const float currentScore = selected.distance;
+                const float candidateScore = distance + priority * 0.45f;
+                if (candidateScore < currentScore)
+                    selected = {kind, id, candidateScore};
+            };
+
+            const auto* hudMachine = TracePrimitiveMachine(reach);
+            const auto* hudCrusher = TraceCrusher(reach);
+            const auto* hudFurnace = TraceFurnace(reach);
+            const auto* hudFire = TraceCampfire(reach);
+
+            for (const auto& furnace : furnaces.Furnaces())
+                consider(InteractionMachine::Furnace, furnace.id,
+                    {furnace.x, furnace.y, furnace.z,
+                        1.35f, -0.08f, 2.45f, 1.35f, 0.0f},
+                    hudFurnace && hudFurnace->id == furnace.id);
+            for (const auto& crusher : crushers.Crushers())
+                consider(InteractionMachine::Crusher, crusher.id,
+                    {crusher.x, crusher.y, crusher.z,
+                        1.72f, -0.08f, 2.4f, 1.85f,
+                        crusher.yawDegrees * DegreesToRadians},
+                    hudCrusher && hudCrusher->id == crusher.id);
+            for (const auto& machine : processingMachines.Machines())
+            {
+                const bool mill = machine.kind == PrimitiveMachineKind::Mill;
+                consider(mill ? InteractionMachine::Mill : InteractionMachine::Sluice,
+                    machine.id,
+                    {machine.x, machine.y, machine.z,
+                        mill ? 1.37f : 1.03f,
+                        mill ? -0.08f : -0.43f,
+                        mill ? 2.30f : 0.75f,
+                        mill ? 1.37f : 1.98f,
+                        machine.yawDegrees * DegreesToRadians},
+                    hudMachine && hudMachine->id == machine.id);
+            }
+            for (const auto& fire : campfires.Fires())
+                consider(InteractionMachine::Campfire, fire.id,
+                    {fire.x, fire.y, fire.z,
+                        1.15f, -0.12f, 1.45f, 1.15f, 0.0f},
+                    hudFire && hudFire->id == fire.id);
+            return selected;
+        }
+
+        void NotifyMachineTargetMiss()
+        {
+            if (placement != PlacementKind::None)
+            {
+                Notify("PRESS X TO CANCEL PLACEMENT PREVIEW BEFORE USING A MACHINE");
+                return;
+            }
+            const float px = player.GetX();
+            const float pz = player.GetZ();
+            float closest = 64.0f;
+            const char* name = nullptr;
+            const auto check = [&](float x, float z, const char* label)
+            {
+                const float dx = x - px;
+                const float dz = z - pz;
+                const float d = dx * dx + dz * dz;
+                if (d < closest)
+                {
+                    closest = d;
+                    name = label;
+                }
+            };
+            for (const auto& furnace : furnaces.Furnaces())
+                check(furnace.x, furnace.z, "FURNACE");
+            for (const auto& crusher : crushers.Crushers())
+                check(crusher.x, crusher.z, "CRUSHER");
+            for (const auto& machine : processingMachines.Machines())
+                check(machine.x, machine.z,
+                    machine.kind == PrimitiveMachineKind::Mill ? "MILL" : "SLUICE");
+            for (const auto& fire : campfires.Fires())
+                check(fire.x, fire.z, "CAMPFIRE");
+            if (name)
+                Notify(std::string("RIGHT CLICK RECEIVED | NEAREST ") + name +
+                    " | AIM AT MACHINE WITHIN 6 METERS");
+        }
+
         std::vector<std::size_t> ProcessingOreIndices(PrimitiveMachineKind kind) const
         {
             std::vector<std::size_t> indices;
@@ -677,6 +852,17 @@ namespace industrial_frontier
                 if(PrimitiveProcessingMachines::InputStage(kind,batches[i].processingStage))
                     indices.push_back(i);
             return indices;
+        }
+
+        std::vector<std::size_t> SelectableFurnaceOreIndices() const
+        {
+            if (!mineralDatabase)
+                return {};
+            return FurnaceOreSelection::Indices(inventory.OreBatches(),
+                [this](const InventoryOreBatch& batch)
+                {
+                    return EvaluatePrimitiveMetalFeed(batch, *mineralDatabase).supported;
+                });
         }
 
         std::vector<std::size_t> RawCrusherOreIndices() const
@@ -918,6 +1104,54 @@ namespace industrial_frontier
                 return pose;
             pose.valid = true;
             return pose;
+        }
+
+        std::string PlacementFailureHint(PlacementKind kind, const PlacementPose& pose) const
+        {
+            if (pose.valid)
+                return "READY TO PLACE";
+            if (kind == PlacementKind::Sluice)
+            {
+                float level=0.0f,fx=0.0f,fz=0.0f,speed=0.0f;
+                if (!terrainWorld.GetGenerator().GetRiverWater(
+                    pose.x,pose.z,level,fx,fz,speed) || speed < 0.4f)
+                    return "NEED FLOWING WATER - LAKES WILL NOT POWER SLUICES";
+                return "FLOW FOUND - MOVE CLEAR OF PLAYERS AND OTHER MACHINES";
+            }
+            const auto terrain = terrainWorker.GetVoxelTerrain();
+            if (!terrain)
+                return "WAIT FOR TERRAIN TO LOAD";
+            const float radius = kind == PlacementKind::Crusher ||
+                kind == PlacementKind::Mill ? 1.48f : 0.75f;
+            for (const auto [dx,dz] : {
+                std::pair{-radius,0.0f}, std::pair{radius,0.0f},
+                std::pair{0.0f,-radius}, std::pair{0.0f,radius}})
+            {
+                if (std::abs(terrain->GetSurfaceHeight(pose.x+dx,pose.z+dz)-pose.y)>0.40f)
+                    return "GROUND TOO UNEVEN";
+            }
+            const float px=pose.x-player.GetX(), pz=pose.z-player.GetZ();
+            if (px*px+pz*pz < 2.0f)
+                return "MOVE AWAY FROM THE PREVIEW";
+            for (const auto& tree : nearbyTrees)
+            {
+                const float dx=tree.x-pose.x,dz=tree.z-pose.z;
+                if (dx*dx+dz*dz < 4.0f)
+                    return "TREE BLOCKING PLACEMENT";
+            }
+            for (const auto& machine : processingMachines.Machines())
+            {
+                const float dx=machine.x-pose.x,dz=machine.z-pose.z;
+                if (dx*dx+dz*dz < 11.5f)
+                    return "MOVE AWAY FROM ANOTHER MACHINE";
+            }
+            for (const auto& crusher : crushers.Crushers())
+            {
+                const float dx=crusher.x-pose.x,dz=crusher.z-pose.z;
+                if (dx*dx+dz*dz < 8.0f)
+                    return "MOVE AWAY FROM THE CRUSHER";
+            }
+            return "PLACEMENT BLOCKED - CHECK GROUND AND NEARBY OBJECTS";
         }
 
         void UpdatePreviewGeometry()
@@ -2648,7 +2882,7 @@ namespace industrial_frontier
         const auto pose = m_impl->ComputePlacementPose(m_impl->placement);
         if (!pose.valid)
         {
-            m_impl->Notify("PREVIEW RED - MOVE TO LEVEL, UNOBSTRUCTED GROUND");
+            m_impl->Notify(m_impl->PlacementFailureHint(m_impl->placement, pose));
             return false;
         }
         const bool placed = m_impl->placement == Impl::PlacementKind::Mill ||
@@ -2677,8 +2911,7 @@ namespace industrial_frontier
         const auto pose=m_impl->ComputePlacementPose(m_impl->placement);
         if(!pose.valid)
         {
-            m_impl->Notify(kind==PrimitiveMachineKind::Sluice?
-                "SLUICE NEEDS A FLOWING RIVER":"MILL NEEDS LEVEL CLEAR GROUND");
+            m_impl->Notify(m_impl->PlacementFailureHint(m_impl->placement,pose));
             return false;
         }
         float yaw=m_impl->placementYaw;
@@ -2701,8 +2934,8 @@ namespace industrial_frontier
         m_impl->inventory.RemoveItem(kit,1);
         m_impl->processingMachinesDirty=true;
         m_impl->Notify(kind==PrimitiveMachineKind::Mill?
-            "MILL PLACED | V CRUSHED ORE | E LOAD | HOLD R | T COLLECT":
-            "SLUICE PLACED | V GROUND ORE | E LOAD | FLOW | T COLLECT");
+            "MILL PLACED | RIGHT CLICK / E MENU | HOLD R CRANK":
+            "SLUICE PLACED | RIGHT CLICK / E MENU | WATER FLOW");
         return true;
     }
 
@@ -2880,7 +3113,7 @@ namespace industrial_frontier
         }
         m_impl->inventory.RemoveItem("ore_crusher_kit",1);
         m_impl->crushersDirty=true;
-        m_impl->Notify("EDGE-RUNNER PLACED | V ORE | E LOAD | HOLD R | T COLLECT");
+        m_impl->Notify("CRUSHER PLACED | RIGHT CLICK / E MENU | HOLD R CRANK");
         return true;
     }
 
@@ -3207,7 +3440,8 @@ namespace industrial_frontier
             return;
         }
         m_impl->treeHarvestElapsed += std::clamp(deltaTime, 0.0f, 0.1f);
-        const float chopInterval = m_impl->equippedItem == "copper_axe" ? 0.48f : 0.65f;
+        const float chopInterval = m_impl->equippedItem == "bronze_axe" ? 0.39f :
+            m_impl->equippedItem == "copper_axe" ? 0.48f : 0.65f;
         if (m_impl->treeHarvestElapsed < chopInterval)
             return;
         m_impl->treeHarvestElapsed -= chopInterval;
@@ -3236,6 +3470,9 @@ namespace industrial_frontier
             m_impl->treeHarvestId = 0;
             return;
         }
+        const std::uint32_t fallenSticks = FelledTreeStickDrop(tree->id);
+        const bool receivedSticks = fallenSticks != 0 &&
+            m_impl->inventory.AddItem("stick", fallenSticks);
         const float x = tree->x;
         const float z = tree->z;
         m_impl->felledTreeIds.insert(tree->id);
@@ -3246,6 +3483,8 @@ namespace industrial_frontier
             static_cast<int>(std::floor(z / chunkSize)));
         m_impl->RefreshNearbyTrees();
         m_impl->Notify(std::string("+3 WOOD LOGS") +
+            (receivedSticks ? " | +" + std::to_string(fallenSticks) +
+                " WOODEN STICKS" : "") +
             (broke ? " | AXE BROKE" : ""));
     }
 
@@ -3286,7 +3525,7 @@ namespace industrial_frontier
         m_impl->inventory.RemoveItem("campfire_kit",1);
         m_impl->campfirePropsDirty=true;
         m_impl->campfireParticlesDirty=true;
-        m_impl->Notify("CAMPFIRE PLACED - E TO IGNITE");
+        m_impl->Notify("CAMPFIRE PLACED | RIGHT CLICK / E FOR ACTIONS");
         return true;
     }
 
@@ -3333,7 +3572,7 @@ namespace industrial_frontier
         m_impl->furnacePropsDirty=true;
         m_impl->constructionsDirty=true;
         m_impl->furnaceParticlesDirty=true;
-        m_impl->Notify("CLAY FURNACE PLACED | E LOAD ORE | R CHARCOAL");
+        m_impl->Notify("CLAY FURNACE PLACED | RIGHT CLICK OR E: ACTIONS");
         return true;
     }
 
@@ -3342,14 +3581,15 @@ namespace industrial_frontier
         if (!m_impl || !m_impl->initialized || m_impl->cinematicMode ||
             !m_impl->TraceFurnace(6.0f))
             return false;
-        const auto& ores = m_impl->inventory.OreBatches();
-        if (ores.empty())
+        const auto options = m_impl->SelectableFurnaceOreIndices();
+        if (options.empty())
         {
-            m_impl->Notify("NO ORE BATCHES IN INVENTORY");
+            m_impl->Notify("NO SMELTABLE ORE - TAILINGS ARE NOT FURNACE FEED");
             return true;
         }
-        m_impl->selectedFurnaceOre = (m_impl->selectedFurnaceOre + 1) % ores.size();
-        const auto& selected = ores[m_impl->selectedFurnaceOre];
+        m_impl->selectedFurnaceOre = (m_impl->selectedFurnaceOre + 1) % options.size();
+        const auto& selected = m_impl->inventory.OreBatches()[
+            options[m_impl->selectedFurnaceOre]];
         m_impl->Notify("FURNACE FEED SELECTED: " + selected.displayName + " (" +
             std::to_string(static_cast<int>(selected.massKg)) + " KG)");
         return true;
@@ -3372,7 +3612,7 @@ namespace industrial_frontier
         return true;
     }
 
-    bool Renderer::InteractClayFurnace()
+    bool Renderer::PourClayFurnace()
     {
         if (!m_impl || !m_impl->initialized || m_impl->cinematicMode)
             return false;
@@ -3383,8 +3623,8 @@ namespace industrial_frontier
         if (target->castCount != 0)
         {
             m_impl->Notify(target->castingCoolingSeconds > 0.0f ?
-                "CAST COOLING - PRESS T WHEN READY" :
-                "INGOTS READY - PRESS T TO COLLECT");
+                "CAST COOLING - COLLECT IN FURNACE MENU WHEN READY" :
+                "INGOTS READY - COLLECT THROUGH FURNACE MENU");
             return true;
         }
         if (target->readyCopperKg + 0.0001f >= ClayFurnaceWorld::IngotMassKg)
@@ -3413,13 +3653,26 @@ namespace industrial_frontier
                 m_impl->furnacePropsDirty = true;
                 m_impl->Notify("POURED " + std::to_string(cast) + " " +
                     PrimitiveMetalName(target->metalId) +
-                    " INGOTS - COOL 30 SECONDS | T TO COLLECT");
+                    " INGOTS - COOL 30 SECONDS, THEN COLLECT IN FURNACE MENU");
             }
             return true;
         }
+        const auto casting = InspectFurnaceCasting(*target);
+        m_impl->Notify(casting.reason);
+        return true;
+    }
+
+    bool Renderer::LoadSelectedFurnaceOre()
+    {
+        if (!m_impl || !m_impl->initialized || m_impl->cinematicMode)
+            return false;
+        const auto* target = m_impl->TraceFurnace(6.0f);
+        if (!target)
+            return false;
+        const auto id = target->id;
         if (target->chargeCopperKg > 0.0f)
         {
-            m_impl->Notify("FURNACE IS SMELTING - R TO ADD CHARCOAL");
+            m_impl->Notify("FURNACE IS SMELTING - ADD FUEL THROUGH THE FURNACE MENU");
             return true;
         }
         const auto* catalog = m_impl->mineralDatabase;
@@ -3429,24 +3682,25 @@ namespace industrial_frontier
             return true;
         }
         const auto& ores = m_impl->inventory.OreBatches();
-        if (ores.empty())
+        const auto options = m_impl->SelectableFurnaceOreIndices();
+        if (options.empty())
         {
-            m_impl->Notify("NO ORE IN INVENTORY - V CYCLES ORE BATCHES");
+            m_impl->Notify("NO SMELTABLE ORE - TAILINGS CANNOT BE LOADED");
             return true;
         }
-        const std::size_t i = m_impl->selectedFurnaceOre % ores.size();
+        const std::size_t i = options[m_impl->selectedFurnaceOre % options.size()];
         const auto& batch = ores[i];
+        const std::string selectedName = batch.displayName;
         const auto feed = EvaluatePrimitiveMetalFeed(batch, *catalog);
         if (!feed.supported)
         {
-            m_impl->Notify(feed.message + " | PRESS V TO SELECT ANOTHER ORE");
+            m_impl->Notify(feed.message + " | SELECT ANOTHER ORE IN THE FURNACE MENU");
             return true;
         }
-        if (target->readyCopperKg > 0.00001f && target->metalId != feed.metalId)
+        const std::string switchProblem = FurnaceMetalSwitchBlock(*target, feed.metalId);
+        if (!switchProblem.empty())
         {
-            m_impl->Notify("CAST REMAINING " +
-                std::string(PrimitiveMetalName(target->metalId)) +
-                " BEFORE SWITCHING METALS");
+            m_impl->Notify(switchProblem);
             return true;
         }
         const float available = ClayFurnaceWorld::MaximumReadyCopperKg - target->readyCopperKg;
@@ -3473,11 +3727,328 @@ namespace industrial_frontier
             return true;
         }
         m_impl->inventory = updated;
+        m_impl->furnaceSmeltBaseline[id] = duration;
         m_impl->Notify("LOADED " + std::to_string(static_cast<int>(mass)) +
-            " KG " + batch.displayName + " | YIELD " +
+            " KG " + selectedName + " | YIELD " +
             std::to_string(static_cast<int>(recovered * 1000.0f)) +
-            " G " + PrimitiveMetalName(feed.metalId) + " | R: CHARCOAL");
+            " G " + PrimitiveMetalName(feed.metalId) + " | ADD CHARCOAL IN FURNACE MENU");
         return true;
+    }
+
+    bool Renderer::AlloyBronzeAtFurnace()
+    {
+        if (!m_impl || !m_impl->initialized || m_impl->cinematicMode)
+            return false;
+        const auto* target = m_impl->TraceFurnace(6.0f);
+        if (!target)
+            return false;
+        const auto id = target->id;
+        std::string feedback;
+        if (!LoadBronzeCharge(m_impl->inventory, m_impl->furnaces, id, feedback))
+        {
+            m_impl->Notify(feedback);
+            return true;
+        }
+        m_impl->furnaceSmeltBaseline[id] = BronzeSmeltDurationSeconds;
+        m_impl->furnacePropsDirty = true;
+        m_impl->Notify(feedback);
+        return true;
+    }
+
+    bool Renderer::InteractClayFurnace()
+    {
+        return LoadSelectedFurnaceOre();
+    }
+
+    void Renderer::ReportMachineMenuMiss()
+    {
+        if (m_impl && m_impl->initialized && !m_impl->cinematicMode)
+            m_impl->NotifyMachineTargetMiss();
+    }
+
+    void Renderer::ReportMachineMenuStateFailure()
+    {
+        if (!m_impl || !m_impl->initialized)
+            return;
+        const auto kind = m_impl->pinnedMachineKind;
+        const std::uint64_t id = kind == InteractionMachine::Furnace ?
+            m_impl->pinnedFurnaceId : kind == InteractionMachine::Crusher ?
+            m_impl->pinnedCrusherId : kind == InteractionMachine::Campfire ?
+            m_impl->pinnedCampfireId : m_impl->pinnedProcessingId;
+        m_impl->Notify("MACHINE MENU TARGET LOST - REPORT THIS MESSAGE");
+        std::cerr << "Stage 10I-3 machine menu lost target: kind="
+            << static_cast<int>(kind) << " id=" << id << '\n';
+    }
+
+    bool Renderer::HasMachineTarget() const
+    {
+        return m_impl && m_impl->initialized && !m_impl->cinematicMode &&
+            m_impl->placement == Impl::PlacementKind::None &&
+            m_impl->TraceMenuTarget().kind != InteractionMachine::None;
+    }
+
+    InteractionMachine Renderer::PinMachineTarget()
+    {
+        if (!m_impl || !m_impl->initialized || m_impl->cinematicMode ||
+            m_impl->placement != Impl::PlacementKind::None)
+            return InteractionMachine::None;
+        UnpinMachineTarget();
+        const auto selected = m_impl->TraceMenuTarget();
+        m_impl->pinnedMachineKind = selected.kind;
+        switch (selected.kind)
+        {
+            case InteractionMachine::Furnace:
+                m_impl->pinnedFurnaceId = selected.id;
+                break;
+            case InteractionMachine::Crusher:
+                m_impl->pinnedCrusherId = selected.id;
+                break;
+            case InteractionMachine::Mill:
+            case InteractionMachine::Sluice:
+                m_impl->pinnedProcessingId = selected.id;
+                break;
+            case InteractionMachine::Campfire:
+                m_impl->pinnedCampfireId = selected.id;
+                break;
+            case InteractionMachine::None:
+                break;
+        }
+        return selected.kind;
+    }
+
+    void Renderer::UnpinMachineTarget()
+    {
+        if (!m_impl) return;
+        m_impl->pinnedFurnaceId = 0;
+        m_impl->pinnedCrusherId = 0;
+        m_impl->pinnedProcessingId = 0;
+        m_impl->pinnedCampfireId = 0;
+        m_impl->pinnedMachineKind = InteractionMachine::None;
+    }
+
+    bool Renderer::GetMachineContextState(MachineContextState& state) const
+    {
+        state = {};
+        if (!m_impl || !m_impl->initialized || m_impl->cinematicMode)
+            return false;
+        state.kind = m_impl->pinnedMachineKind;
+        if (m_impl->completedFeedbackTimer > 0.0f)
+            state.notice = m_impl->completedFeedback;
+        if (state.notice.size() > 58)
+            state.notice = state.notice.substr(0,55) + "...";
+        switch (state.kind)
+        {
+            case InteractionMachine::Furnace:
+            {
+                const auto* kiln = m_impl->TraceFurnace(6.0f);
+                if (!kiln) return false;
+                state.title = "CLAY FURNACE";
+                HUDWorldState hud{};
+                if (!GetHUDWorldState(hud) || !hud.furnaceTarget) return false;
+                const auto casting = InspectFurnaceCasting(*kiln);
+                state.furnaceMetal = PrimitiveMetalName(kiln->metalId);
+                state.pourUnavailableReason = casting.reason;
+                state.status = state.furnaceMetal + " " +
+                    std::to_string(casting.readyGrams) + "G READY | FUEL " +
+                    std::to_string(static_cast<int>(std::ceil(kiln->fuelSeconds))) + "S";
+                state.detail = casting.availableIngots > 0 ?
+                    "READY TO CAST " + std::to_string(casting.availableIngots) +
+                    " " + state.furnaceMetal + " INGOT(S)" :
+                    casting.missingGrams > 0 && casting.readyGrams > 0 ?
+                    "NEED " + std::to_string(casting.missingGrams) +
+                    "G MORE " + state.furnaceMetal + " | LOAD MORE ORE" :
+                    kiln->chargeCopperKg > 0.0f ?
+                    state.furnaceMetal + " SMELTING | ADD FUEL AS NEEDED" :
+                    hud.furnaceSelectedOre;
+                state.canLoad = hud.furnaceCanLoad;
+                if (state.canLoad)
+                {
+                    const auto selectedOptions = m_impl->SelectableFurnaceOreIndices();
+                    if (!selectedOptions.empty() && m_impl->mineralDatabase)
+                    {
+                        const auto& selected = m_impl->inventory.OreBatches()[
+                            selectedOptions[m_impl->selectedFurnaceOre % selectedOptions.size()]];
+                        const auto feed = EvaluatePrimitiveMetalFeed(selected,
+                            *m_impl->mineralDatabase);
+                        state.loadUnavailableReason = FurnaceMetalSwitchBlock(*kiln,
+                            feed.metalId);
+                        state.canLoad = state.loadUnavailableReason.empty();
+                    }
+                }
+                state.canAlloy = BronzeChargeProblem(m_impl->inventory, *kiln).empty();
+                state.canFuel = hud.furnaceCanFuel;
+                state.canPour = kiln->castCount == 0 && casting.availableIngots > 0;
+                state.canCollect = hud.furnaceCanCollect ||
+                    m_impl->inventory.ItemCount("cooled_copper_mold") > 0 ||
+                    (kiln->moldCapacity > 0 && kiln->fuelSeconds <= 0.0f &&
+                        kiln->chargeCopperKg <= 0.0f && kiln->castCount == 0);
+                state.canCycle = hud.furnaceCanCycle;
+                state.canClear = hud.furnaceCanClear;
+                state.canDismantle = kiln->fuelSeconds <= 0.0f &&
+                    kiln->chargeCopperKg <= 0.0f && kiln->moldCapacity == 0 &&
+                    kiln->castCount == 0 &&
+                    kiln->readyCopperKg + 0.0001f < ClayFurnaceWorld::IngotMassKg;
+                break;
+            }
+            case InteractionMachine::Crusher:
+            {
+                const auto* crusher = m_impl->TraceCrusher(6.0f);
+                if (!crusher) return false;
+                state.title = "PRIMITIVE ORE CRUSHER";
+                const auto options = m_impl->RawCrusherOreIndices();
+                state.canLoad = crusher->batch.massKg <= 0.0f && !options.empty();
+                state.canCycle = options.size() > 1;
+                state.canCrank = crusher->batch.massKg > 0.0f &&
+                    crusher->batch.processingStage == OreProcessingStage::Raw;
+                state.canCollect = crusher->batch.massKg > 0.0f &&
+                    crusher->batch.processingStage == OreProcessingStage::Crushed;
+                state.canDismantle = crusher->batch.massKg <= 0.0f;
+                state.status = crusher->batch.massKg > 0.0f ?
+                    "LOADED: " + crusher->batch.displayName : "EMPTY | 30 KG MAX";
+                state.detail = crusher->batch.massKg > 0.0f ?
+                    (state.canCollect ? "ORE CRUSHED - READY TO COLLECT" :
+                        "CRUSHING - TURN CRANK TO PROCESS") :
+                    (!options.empty() ? "SELECTED: " + m_impl->inventory.OreBatches()[
+                        options[m_impl->selectedCrusherOre % options.size()]].displayName :
+                        "NEED RAW ORE TO LOAD");
+                break;
+            }
+            case InteractionMachine::Mill:
+            case InteractionMachine::Sluice:
+            {
+                const auto* machine = m_impl->TracePrimitiveMachine(6.0f);
+                if (!machine) return false;
+                const bool mill = machine->kind == PrimitiveMachineKind::Mill;
+                state.title = mill ? "HAND-POWERED ORE MILL" : "RIVER SLUICE";
+                const auto choices = m_impl->ProcessingOreIndices(machine->kind);
+                state.canLoad = machine->feed.massKg <= 0.0f && !choices.empty();
+                state.canCycle = choices.size() > 1;
+                state.canCollect = machine->feed.massKg > 0.0f &&
+                    PrimitiveProcessingMachines::OutputStage(machine->kind,
+                        machine->feed.processingStage);
+                state.canCrank = mill && machine->feed.massKg > 0.0f &&
+                    !state.canCollect;
+                state.canDismantle = machine->feed.massKg <= 0.0f;
+                state.status = machine->feed.massKg > 0.0f ?
+                    "LOADED: " + machine->feed.displayName :
+                    (mill ? "EMPTY | 25 KG MAX" : "EMPTY | 20 KG MAX");
+                state.detail = machine->feed.massKg > 0.0f ?
+                    (state.canCollect ? "FINISHED - COLLECT PROCESSED ORE" :
+                        mill ? "TURN CRANK TO GRIND" : "RIVER CURRENT IS PROCESSING") :
+                    (!choices.empty() ? "SELECTED: " + m_impl->inventory.OreBatches()[
+                        choices[m_impl->selectedProcessingOre % choices.size()]].displayName :
+                        mill ? "NEED CRUSHED ORE" : "NEED GROUND ORE");
+                break;
+            }
+            case InteractionMachine::Campfire:
+            {
+                const auto* fire = m_impl->TraceCampfire(5.5f);
+                if (!fire) return false;
+                state.title = "PRIMITIVE CAMPFIRE";
+                state.status = fire->covered ? "COVERED - MAKING CHARCOAL" :
+                    fire->fuelSeconds > 0.0f ? "BURNING" : "UNLIT / COLD";
+                state.detail = "FUEL " + std::to_string(static_cast<int>(
+                    std::ceil(fire->fuelSeconds))) + "S | CHARCOAL " +
+                    std::to_string(fire->charcoalReady);
+                state.canInteract = !fire->covered &&
+                    m_impl->inventory.ItemCount("log") > 0 &&
+                    (fire->fuelSeconds > 0.0f ||
+                        m_impl->inventory.ItemCount("stick") > 0);
+                state.canCollect = fire->charcoalReady > 0 ||
+                    (fire->covered && fire->fuelSeconds <= 0.0f) ||
+                    (!fire->covered && fire->fuelSeconds > 0.0f &&
+                        m_impl->inventory.ItemCount("clay_soil") > 0);
+                state.canDismantle = !fire->covered &&
+                    fire->fuelSeconds <= 0.0f && fire->charcoalReady == 0;
+                break;
+            }
+            case InteractionMachine::None:
+                return false;
+        }
+        return true;
+    }
+
+    bool Renderer::CrankPinnedMachineOnce()
+    {
+        if (!m_impl || !m_impl->initialized || m_impl->cinematicMode)
+            return false;
+        if (m_impl->pinnedMachineKind == InteractionMachine::Crusher)
+        {
+            const auto* crusher = m_impl->TraceCrusher(6.0f);
+            if (!crusher) return false;
+            if (crusher->batch.massKg <= 0.0f ||
+                crusher->batch.processingStage != OreProcessingStage::Raw)
+            {
+                m_impl->Notify("LOAD RAW ORE BEFORE TURNING THE CRANK");
+                return true;
+            }
+            const auto id = crusher->id;
+            if (m_impl->crushers.Crank(id))
+            {
+                m_impl->crushersDirty = true;
+                const auto* updated = m_impl->crushers.Find(id);
+                m_impl->Notify(updated &&
+                    updated->batch.processingStage == OreProcessingStage::Crushed ?
+                    "CRUSHED ORE READY - COLLECT FROM MENU" :
+                    "CRUSHER CRANK TURNED");
+            }
+            return true;
+        }
+        if (m_impl->pinnedMachineKind == InteractionMachine::Mill)
+        {
+            const auto* machine = m_impl->TracePrimitiveMachine(6.0f);
+            if (!machine || machine->kind != PrimitiveMachineKind::Mill)
+                return false;
+            if (machine->feed.massKg <= 0.0f ||
+                PrimitiveProcessingMachines::OutputStage(machine->kind,
+                    machine->feed.processingStage))
+            {
+                m_impl->Notify("LOAD CRUSHED ORE BEFORE TURNING THE MILL");
+                return true;
+            }
+            const auto id = machine->id;
+            if (m_impl->processingMachines.Crank(id))
+            {
+                m_impl->processingMachinesDirty = true;
+                const auto* updated = m_impl->processingMachines.Find(id);
+                m_impl->Notify(updated &&
+                    PrimitiveProcessingMachines::OutputStage(updated->kind,
+                        updated->feed.processingStage) ?
+                    "GROUND ORE READY - COLLECT FROM MENU" :
+                    "HAND MILL CRANK TURNED");
+            }
+            return true;
+        }
+        return false;
+    }
+
+    bool Renderer::HasFurnaceTarget() const
+    {
+        return m_impl && m_impl->initialized && !m_impl->cinematicMode &&
+            m_impl->TraceFurnace(6.0f) != nullptr;
+    }
+
+    bool Renderer::PinFurnaceTarget()
+    {
+        if (!m_impl || !m_impl->initialized || m_impl->cinematicMode)
+            return false;
+        m_impl->pinnedFurnaceId = 0;
+        const auto* furnace = m_impl->TraceFurnace(6.0f);
+        if (!furnace)
+            return false;
+        m_impl->pinnedFurnaceId = furnace->id;
+        m_impl->pinnedMachineKind = InteractionMachine::Furnace;
+        return true;
+    }
+
+    void Renderer::UnpinFurnaceTarget()
+    {
+        if (m_impl)
+        {
+            m_impl->pinnedFurnaceId = 0;
+            if (m_impl->pinnedMachineKind == InteractionMachine::Furnace)
+                m_impl->pinnedMachineKind = InteractionMachine::None;
+        }
     }
 
     bool Renderer::FuelClayFurnace()
@@ -3580,6 +4151,9 @@ namespace industrial_frontier
         const bool hadHot=m_impl->inventory.ItemCount("hot_copper_mold")>0;
         const auto states=m_impl->furnaces.Furnaces();
         m_impl->furnaces.Update(dt);
+        for (const auto& furnace : m_impl->furnaces.Furnaces())
+            if (furnace.chargeCopperKg <= 0.0f)
+                m_impl->furnaceSmeltBaseline.erase(furnace.id);
         if (states.size()==m_impl->furnaces.Furnaces().size())
         {
             for (std::size_t i=0;i<states.size();++i)
@@ -3605,7 +4179,7 @@ namespace industrial_frontier
             updated.AddItem("cooled_copper_mold",1))
         {
             m_impl->inventory=updated;
-            m_impl->Notify("COPPER COOLED - PRESS T TO TAKE INGOT");
+            m_impl->Notify("COPPER COOLED - COLLECT FROM FURNACE MENU");
         }
     }
 
@@ -3620,7 +4194,7 @@ namespace industrial_frontier
             target->moldCapacity != 0 || target->castCount != 0 ||
             target->readyCopperKg+0.0001f>=ClayFurnaceWorld::IngotMassKg)
         {
-            m_impl->Notify("COOL FURNACE, RECOVER MOLD WITH T, AND CAST ITS METAL");
+            m_impl->Notify("COOL FURNACE, RECOVER MOLD, AND CAST ITS METAL FIRST");
             return true;
         }
         PlayerInventory updated=m_impl->inventory;
@@ -3633,8 +4207,10 @@ namespace industrial_frontier
             return true;
         }
         const bool residueLost=target->readyCopperKg>0.0001f;
-        if (!m_impl->furnaces.Remove(target->id))
+        const auto furnaceId = target->id;
+        if (!m_impl->furnaces.Remove(furnaceId))
             return true;
+        m_impl->furnaceSmeltBaseline.erase(furnaceId);
         m_impl->inventory=updated;
         m_impl->furnacePropsDirty=true;
         m_impl->furnaceParticlesDirty=true;
@@ -3861,8 +4437,10 @@ namespace industrial_frontier
                 }
             }
         }
-        const float difficulty = m_impl->activeMiningTool == "copper_pickaxe"
-            ? 2.5f + hardness * 0.49f : 3.0f + hardness * 0.65f;
+        const float difficulty = m_impl->activeMiningTool == "bronze_pickaxe" ?
+            2.1f + hardness * 0.40f :
+            m_impl->activeMiningTool == "copper_pickaxe" ?
+            2.5f + hardness * 0.49f : 3.0f + hardness * 0.65f;
         m_impl->miningHitsRequired = std::clamp(
             static_cast<int>(std::ceil(difficulty)), 3, 10);
         m_impl->miningHits = 0;
@@ -4049,8 +4627,12 @@ namespace industrial_frontier
                         material == TerrainMaterial::Grass ||
                         material == TerrainMaterial::Snow ? "clay_soil" : "");
                 const std::string equipped = m_impl->equippedItem;
+                const bool bronzeTool =
+                    (equipped == "bronze_pickaxe" && itemId == "raw_stone") ||
+                    (equipped == "bronze_shovel" && itemId == "clay_soil");
                 const bool toolApplied = !itemId.empty() &&
-                    CanExcavateTerrain(equipped, itemId == "raw_stone") &&
+                    (bronzeTool || CanExcavateTerrain(equipped,
+                        itemId == "raw_stone")) &&
                     m_impl->inventory.HasUsableTool(equipped);
                 if (material == TerrainMaterial::Bedrock)
                 {
@@ -4060,11 +4642,12 @@ namespace industrial_frontier
                 if (!toolApplied || itemId.empty())
                 {
                     m_impl->Notify(itemId == "raw_stone" || itemId.empty()
-                        ? "EQUIP A STONE OR COPPER PICKAXE TO MINE ROCK"
-                        : "EQUIP A STONE OR COPPER SHOVEL TO DIG SOIL");
+                        ? "EQUIP A STONE, COPPER OR BRONZE PICKAXE TO MINE ROCK"
+                        : "EQUIP A STONE, COPPER OR BRONZE SHOVEL TO DIG SOIL");
                     return false;
                 }
                 const std::uint32_t count =
+                    (equipped == "bronze_pickaxe" || equipped == "bronze_shovel") ? 4u :
                     (equipped == "copper_pickaxe" || equipped == "copper_shovel") ? 3u : 2u;
                 if (!m_impl->inventory.CanAcceptItem(itemId, count))
                 {
@@ -4089,6 +4672,67 @@ namespace industrial_frontier
         return false;
     }
 
+    bool Renderer::GetWorldMapState(WorldMapState& state) const
+    {
+        if (!m_impl || !m_impl->initialized)
+            return false;
+
+        state = WorldMapState{};
+        state.playerX = m_impl->player.GetX();
+        state.playerZ = m_impl->player.GetZ();
+        state.playerYawDegrees = m_impl->player.GetYaw();
+        const TerrainGenerator& terrain = m_impl->terrainWorld.GetGenerator();
+        state.biomeName = WorldBiomeName(terrain.GetBiome(state.playerX, state.playerZ));
+
+        const float dx = state.playerX - m_impl->worldMapSampleX;
+        const float dz = state.playerZ - m_impl->worldMapSampleZ;
+        const std::uint64_t now = SDL_GetTicks();
+        const bool rebuild = !m_impl->worldMapPixelsCache ||
+            now - m_impl->worldMapUpdatedMs > 8000 || dx * dx + dz * dz > 256.0f;
+        if (rebuild)
+        {
+            m_impl->worldMapUpdatedMs = now;
+            m_impl->worldMapSampleX = state.playerX;
+            m_impl->worldMapSampleZ = state.playerZ;
+            auto map = BuildWorldTerrainMap(terrain, state.playerX, state.playerZ,
+                terrain.GetSettings().seed);
+            m_impl->worldMapPixelsCache =
+                std::make_shared<const std::vector<std::uint8_t>>(std::move(map.pixels));
+            ++m_impl->worldMapRevision;
+            m_impl->worldMapOresCache.clear();
+            const auto voxel = m_impl->terrainWorker.GetVoxelTerrain();
+            const auto* geology = voxel ? voxel->GetGeology() : nullptr;
+            if (geology && geology->IsReady())
+            {
+                constexpr float radius = WorldTerrainMapImage::WorldRadius;
+                const auto deposits = geology->FindSurfaceDeposits(
+                    state.playerX - radius, state.playerX + radius,
+                    state.playerZ - radius, state.playerZ + radius);
+                const auto depleted = voxel->GetDepletedDeposits();
+                for (const auto& deposit : deposits)
+                {
+                    if (std::find(depleted.begin(), depleted.end(), deposit.id) != depleted.end())
+                        continue;
+                    const MineralDefinition* mineral = geology->FindMineral(deposit.mineralId);
+                    if (!mineral || mineral->targetElements.empty())
+                        continue;
+                    const std::string& symbol = mineral->targetElements.front();
+                    if (symbol.empty() || symbol.size() > 2)
+                        continue;
+                    m_impl->worldMapOresCache.push_back({
+                        deposit.x - state.playerX, deposit.z - state.playerZ, symbol});
+                }
+            }
+        }
+        state.ready = m_impl->worldMapPixelsCache != nullptr;
+        state.centerX = m_impl->worldMapSampleX;
+        state.centerZ = m_impl->worldMapSampleZ;
+        state.revision = m_impl->worldMapRevision;
+        state.pixels = m_impl->worldMapPixelsCache;
+        state.ores = m_impl->worldMapOresCache;
+        return true;
+    }
+
     bool Renderer::GetHUDWorldState(HUDWorldState& state) const
     {
         if (!m_impl || !m_impl->initialized)
@@ -4097,12 +4741,80 @@ namespace industrial_frontier
         }
 
         state.targetAssay.clear();
+        state.furnaceTarget = false;
+        state.furnaceSelectedOre.clear();
+        state.machineProgressActive = false;
+        state.machineProgress = 0.0f;
+        state.machineProgressLabel.clear();
+        state.placementHint.clear();
+        state.currentHint.clear();
+        state.treeChopping = false;
+        state.miningFeedback = m_impl->completedFeedbackTimer > 0.0f
+            ? m_impl->completedFeedback : std::string{};
+        state.resourceNotice = state.miningFeedback;
+        state.noticeOpacity = std::clamp(
+            m_impl->completedFeedbackTimer * 1.6f, 0.0f, 1.0f);
         state.x = m_impl->player.GetX();
         state.y = m_impl->player.GetY();
         state.z = m_impl->player.GetZ();
+        state.playerYawDegrees = m_impl->player.GetYaw();
         state.grounded = m_impl->player.IsGrounded();
         state.terrainUpdating = !m_impl->pendingEditKeys.empty();
         state.loadedChunks = m_impl->gpuChunks.size();
+        const TerrainGenerator& mapGenerator = m_impl->terrainWorld.GetGenerator();
+        state.biomeName = WorldBiomeName(mapGenerator.GetBiome(state.x, state.z));
+        const std::uint64_t mapNow = SDL_GetTicks();
+        const float movedX = state.x - m_impl->minimapSampleX;
+        const float movedZ = state.z - m_impl->minimapSampleZ;
+        const bool mapStale = m_impl->minimapUpdatedMs == 0 ||
+            mapNow - m_impl->minimapUpdatedMs > 400 ||
+            movedX * movedX + movedZ * movedZ > 4.0f;
+        if (mapStale)
+        {
+            m_impl->minimapUpdatedMs = mapNow == 0 ? 1 : mapNow;
+            m_impl->minimapSampleX = state.x;
+            m_impl->minimapSampleZ = state.z;
+            auto terrainMap = BuildTerrainMinimap(
+                mapGenerator, state.x, state.z, mapGenerator.GetSettings().seed);
+            m_impl->minimapPixelsCache =
+                std::make_shared<const std::vector<std::uint8_t>>(
+                    std::move(terrainMap.pixels));
+            ++m_impl->minimapRevision;
+            m_impl->minimapOresCache.clear();
+            const auto voxel = m_impl->terrainWorker.GetVoxelTerrain();
+            const auto* geology = voxel ? voxel->GetGeology() : nullptr;
+            if (geology && geology->IsReady())
+            {
+                const auto deposits = geology->FindSurfaceDeposits(
+                    state.x - HUDMinimapWorldRadius, state.x + HUDMinimapWorldRadius,
+                    state.z - HUDMinimapWorldRadius, state.z + HUDMinimapWorldRadius);
+                const auto depleted = voxel->GetDepletedDeposits();
+                for (const auto& deposit : deposits)
+                {
+                    if (std::find(depleted.begin(), depleted.end(), deposit.id) != depleted.end())
+                        continue;
+                    const MineralDefinition* mineral = geology->FindMineral(deposit.mineralId);
+                    if (!mineral || mineral->targetElements.empty())
+                        continue;
+                    const std::string& symbol = mineral->targetElements.front();
+                    if (symbol.empty() || symbol.size() > 2)
+                        continue;
+                    m_impl->minimapOresCache.push_back({
+                        deposit.x - state.x, deposit.z - state.z, symbol});
+                }
+            }
+        }
+        state.minimapReady = m_impl->minimapPixelsCache != nullptr;
+        state.minimapYawDegrees = m_impl->player.GetYaw();
+        state.minimapRevision = m_impl->minimapRevision;
+        state.minimapPixels = m_impl->minimapPixelsCache;
+        state.minimapTerrain = m_impl->minimapTerrainCache;
+        state.minimapOres = m_impl->minimapOresCache;
+        for (HUDMapOre& ore : state.minimapOres)
+        {
+            ore.offsetX += m_impl->minimapSampleX - state.x;
+            ore.offsetZ += m_impl->minimapSampleZ - state.z;
+        }
 
         if (!m_impl->cinematicMode)
         {
@@ -4122,6 +4834,20 @@ namespace industrial_frontier
                     m_impl->placement == Impl::PlacementKind::Campfire
                     ? "CAMPFIRE PREVIEW" :
                     std::string(BuildPieceName(m_impl->selectedBuildKind)) + " PREVIEW";
+                state.placementHint=m_impl->PlacementFailureHint(m_impl->placement,pose);
+                if (m_impl->placement == Impl::PlacementKind::Sluice)
+                {
+                    float level=0.0f,fx=0.0f,fz=0.0f,speed=0.0f;
+                    if (m_impl->terrainWorld.GetGenerator().GetRiverWater(
+                        pose.x,pose.z,level,fx,fz,speed))
+                    {
+                        state.currentHint = "RIVER FLOW " +
+                        std::to_string(speed).substr(0,4) + " U/S  " +
+                        CurrentDirection(fx,fz);
+                    }
+                    else
+                        state.currentHint="NO RIVER CURRENT HERE";
+                }
                 state.targetAssay = pose.valid
                     ? "VALID PLACEMENT | " : "BLOCKED PLACEMENT | ";
                 state.targetAssay += std::to_string(static_cast<int>(m_impl->placementYaw)) +
@@ -4130,7 +4856,8 @@ namespace industrial_frontier
                 state.miningFeedback.clear();
                 return true;
             }
-            if (const auto* machine=m_impl->TracePrimitiveMachine(6.0f))
+            if (const auto* machine=m_impl->pinnedFurnaceId == 0 ?
+                m_impl->TracePrimitiveMachine(6.0f) : nullptr)
             {
                 state.hasTarget=true;
                 state.targetIsOre=true;
@@ -4140,6 +4867,14 @@ namespace industrial_frontier
                     "HAND-POWERED ORE MILL":"FLOW-POWERED RIVER SLUICE";
                 if(machine->feed.massKg>0.0f)
                 {
+                    state.machineProgressActive = true;
+                    state.machineProgress = machine->workRequired > 0.0f
+                        ? std::clamp(machine->workDone / machine->workRequired,0.0f,1.0f)
+                        : 0.0f;
+                    state.machineProgressLabel =
+                        std::to_string(WorkPercent(machine->workDone,machine->workRequired))+
+                        "%  |  " + std::to_string(static_cast<int>(machine->feed.massKg))+
+                        " KG LOADED";
                     const int percent=machine->workRequired>0.0f?
                         static_cast<int>(100.0f*machine->workDone/machine->workRequired):0;
                     const bool finished=PrimitiveProcessingMachines::OutputStage(
@@ -4147,14 +4882,14 @@ namespace industrial_frontier
                     state.targetAssay=machine->feed.displayName+" | "+
                         std::to_string(static_cast<int>(machine->feed.massKg))+" KG | "+
                         std::to_string(percent)+"% | "+
-                        (finished?"T COLLECT":machine->kind==PrimitiveMachineKind::Mill?
+                        (finished?"T COLLECT | RMB MENU":machine->kind==PrimitiveMachineKind::Mill?
                         "HOLD R CRANK":"RIVER FLOW PROCESSING");
                 }
                 else
                 {
                     const auto choices=m_impl->ProcessingOreIndices(machine->kind);
                     state.targetAssay=machine->kind==PrimitiveMachineKind::Mill?
-                        "CRUSHED ORE | 25 KG MAX | E LOAD":"GROUND ORE | 20 KG MAX | E LOAD";
+                        "CRUSHED ORE | RIGHT CLICK / E MENU":"GROUND ORE | RIGHT CLICK / E MENU";
                     if(!choices.empty())
                     {
                         const auto index=m_impl->selectedProcessingOre%choices.size();
@@ -4165,7 +4900,8 @@ namespace industrial_frontier
                 }
                 return true;
             }
-            if (const auto* crusher=m_impl->TraceCrusher(6.0f))
+            if (const auto* crusher=m_impl->pinnedFurnaceId == 0 ?
+                m_impl->TraceCrusher(6.0f) : nullptr)
             {
                 state.hasTarget=true;
                 state.targetMaterial="PRIMITIVE EDGE-RUNNER CRUSHER";
@@ -4174,6 +4910,14 @@ namespace industrial_frontier
                 state.miningFeedback.clear();
                 if (crusher->batch.massKg>0.0f)
                 {
+                    state.machineProgressActive = true;
+                    state.machineProgress = crusher->workRequired > 0.0f
+                        ? std::clamp(crusher->workDone / crusher->workRequired,0.0f,1.0f)
+                        : 0.0f;
+                    state.machineProgressLabel =
+                        std::to_string(WorkPercent(crusher->workDone,crusher->workRequired))+
+                        "%  |  " + std::to_string(static_cast<int>(crusher->batch.massKg))+
+                        " KG LOADED";
                     const auto& batch=crusher->batch;
                     const int percent=crusher->workRequired>0.0f ?
                         static_cast<int>(100.0f*crusher->workDone/crusher->workRequired) : 0;
@@ -4181,12 +4925,12 @@ namespace industrial_frontier
                         std::to_string(static_cast<int>(batch.massKg))+" kg | "+
                         std::to_string(percent)+"% | "+
                         (batch.processingStage==OreProcessingStage::Crushed ?
-                        "T: COLLECT" : "HOLD R: CRANK");
+                        "T: COLLECT | RMB MENU" : "HOLD R: CRANK | RMB MENU");
                 }
                 else
                 {
                     const auto options=m_impl->RawCrusherOreIndices();
-                    state.targetAssay="EMPTY | 30 KG MAX | E: LOAD";
+                    state.targetAssay="EMPTY | 30 KG MAX | RIGHT CLICK / E MENU";
                     if (!options.empty())
                     {
                         const auto index=m_impl->selectedCrusherOre%options.size();
@@ -4201,37 +4945,105 @@ namespace industrial_frontier
             const auto* kiln = m_impl->TraceFurnace(6.0f);
             if (kiln)
             {
-                state.hasTarget=true;
-                state.targetMaterial=kiln->fuelSeconds>0.0f ?
+                state.hasTarget = true;
+                state.furnaceTarget = true;
+                state.targetMaterial = kiln->fuelSeconds > 0.0f ?
                     "CLAY FURNACE - HEATING" : "CLAY FURNACE";
-                state.targetIsOre=true;
-                state.miningActive=false;
+                state.targetIsOre = true;
+                state.miningActive = false;
                 state.miningFeedback.clear();
-                state.targetAssay = std::string(PrimitiveMetalName(kiln->metalId)) +
-                    " " + std::to_string(static_cast<int>(kiln->readyCopperKg*1000.0f)) +
-                    "g ready | Fuel " + std::to_string(static_cast<int>(kiln->fuelSeconds)) + "s";
-                if (kiln->castCount != 0)
-                    state.targetAssay += " | " + std::to_string(kiln->castCount) +
-                        (kiln->castingCoolingSeconds > 0.0f ? " cooling" : " ingots ready");
-                else if (kiln->chargeCopperKg > 0.0f)
-                    state.targetAssay += " | Smelting " + kiln->chargeName;
-                else if (kiln->moldCapacity != 0)
-                    state.targetAssay += " | " + std::to_string(kiln->moldCapacity) +
-                        "-slot mold installed";
-                const auto& batchList = m_impl->inventory.OreBatches();
-                if (!batchList.empty())
+                state.furnaceFuelRatio = std::clamp(
+                    kiln->fuelSeconds / 165.0f, 0.0f, 1.0f);
+                state.furnaceFuelLabel = "FUEL: " +
+                    std::to_string(static_cast<int>(std::ceil(kiln->fuelSeconds))) +
+                    "S REMAINING";
+                const auto selectableOre = m_impl->SelectableFurnaceOreIndices();
+                state.furnaceCanLoad = kiln->chargeCopperKg <= 0.0f &&
+                    !selectableOre.empty();
+                state.furnaceCanFuel = kiln->fuelSeconds <= 120.0f &&
+                    m_impl->inventory.ItemCount("charcoal") > 0;
+                state.furnaceCanPour = kiln->castCount == 0 &&
+                    kiln->readyCopperKg + 0.0001f >= ClayFurnaceWorld::IngotMassKg;
+                state.furnaceCanCollect = kiln->castCount > 0 &&
+                    kiln->castingCoolingSeconds <= 0.0f;
+                state.furnaceCanClear = kiln->fuelSeconds <= 0.0f &&
+                    kiln->chargeCopperKg <= 0.0f && kiln->castCount == 0 &&
+                    kiln->readyCopperKg > 0.0f &&
+                    kiln->readyCopperKg + 0.0001f < ClayFurnaceWorld::IngotMassKg;
+                state.furnaceCanCycle = selectableOre.size() > 1;
+                const auto& possibleOre = m_impl->inventory.OreBatches();
+                if (!selectableOre.empty())
                 {
-                    const std::size_t index=m_impl->selectedFurnaceOre%batchList.size();
-                    const auto& selected=batchList[index];
-                    std::string name=selected.displayName;
-                    if (name.size()>21)
-                        name.resize(21);
-                    state.targetAssay += " | V [" +
-                        std::to_string(index+1) + "/" +
-                        std::to_string(batchList.size()) + "] " + name;
+                    const std::size_t selected = m_impl->selectedFurnaceOre %
+                        selectableOre.size();
+                    state.furnaceSelectedOre = "ORE " +
+                        std::to_string(selected + 1) + "/" +
+                        std::to_string(selectableOre.size()) + ": " +
+                        possibleOre[selectableOre[selected]].displayName;
+                    if (state.furnaceSelectedOre.size() > 49)
+                    {
+                        state.furnaceSelectedOre.resize(46);
+                        state.furnaceSelectedOre += "...";
+                    }
                 }
                 else
-                    state.targetAssay += " | V: NO ORE";
+                    state.furnaceSelectedOre = "NO SMELTABLE ORE - TAILINGS EXCLUDED";
+                if (kiln->chargeCopperKg > 0.0f)
+                {
+                    float initial = kiln->smeltSeconds;
+                    const auto baseline = m_impl->furnaceSmeltBaseline.find(kiln->id);
+                    if (baseline != m_impl->furnaceSmeltBaseline.end())
+                        initial = std::max(initial, baseline->second);
+                    state.furnaceSmeltRatio = initial > 0.0f ?
+                        std::clamp(1.0f - kiln->smeltSeconds / initial, 0.0f, 1.0f) : 0.0f;
+                    state.furnaceSmeltLabel = (kiln->fuelSeconds > 0.0f ?
+                        "SMELTING: " : "SMELTING PAUSED: ") +
+                        std::to_string(static_cast<int>(std::ceil(kiln->smeltSeconds))) +
+                        "S LEFT";
+                }
+                else if (kiln->castingCoolingSeconds > 0.0f)
+                {
+                    state.furnaceSmeltRatio = 1.0f;
+                    state.furnaceSmeltLabel = "CAST COOLING: " +
+                        std::to_string(static_cast<int>(std::ceil(kiln->castingCoolingSeconds))) +
+                        "S LEFT";
+                }
+                else if (state.furnaceCanPour)
+                {
+                    state.furnaceSmeltRatio = 1.0f;
+                    state.furnaceSmeltLabel = "SMELTING COMPLETE - READY TO POUR";
+                }
+                else if (kiln->readyCopperKg > 0.0f)
+                {
+                    const auto casting = InspectFurnaceCasting(*kiln);
+                    state.furnaceSmeltRatio = 0.0f;
+                    state.furnaceSmeltLabel = std::string(PrimitiveMetalName(kiln->metalId)) +
+                        " " + std::to_string(casting.readyGrams) + "G READY | NEED " +
+                        std::to_string(casting.missingGrams) + "G MORE";
+                }
+                else
+                {
+                    state.furnaceSmeltRatio = 0.0f;
+                    state.furnaceSmeltLabel = "SMELTING: IDLE";
+                }
+                state.targetAssay = "RIGHT CLICK / E: FURNACE MENU | " +
+                    std::string(PrimitiveMetalName(kiln->metalId)) +
+                    " " + std::to_string(static_cast<int>(kiln->readyCopperKg * 1000.0f)) +
+                    "g ready | " +
+                    (kiln->chargeCopperKg > 0.0f ? "Processing " + kiln->chargeName :
+                    kiln->castCount > 0 ? "Ingots in mold" : "Idle");
+                if (!selectableOre.empty())
+                {
+                    const std::size_t index = m_impl->selectedFurnaceOre %
+                        selectableOre.size();
+                    const auto& selected = possibleOre[selectableOre[index]];
+                    std::string name = selected.displayName;
+                    if (name.size() > 24)
+                        name.resize(24);
+                    state.targetAssay += " | SELECTED [" +
+                        std::to_string(index + 1) + "/" +
+                        std::to_string(selectableOre.size()) + "] " + name;
+                }
                 return true;
             }
             const auto* built=m_impl->TraceConstruction(6.0f);
@@ -4408,6 +5220,7 @@ namespace industrial_frontier
             : 0.0f;
         if (m_impl->treeHarvestId != 0)
         {
+            state.treeChopping = true;
             state.miningName = m_impl->treeHarvestName;
             state.miningHits = m_impl->treeHarvestHits;
             state.miningHitsRequired = 4;
@@ -4623,6 +5436,12 @@ namespace industrial_frontier
         m_impl->hasSafePlayerFeetPosition = false;
         m_impl->hasCheckedCameraPosition = false;
         m_impl->targetLastUpdate = 0;
+        m_impl->minimapUpdatedMs = 0;
+        m_impl->minimapPixelsCache.reset();
+        m_impl->minimapOresCache.clear();
+        m_impl->worldMapUpdatedMs = 0;
+        m_impl->worldMapPixelsCache.reset();
+        m_impl->worldMapOresCache.clear();
         m_impl->nearbyOutcrops.clear();
         m_impl->lastOutcropX = std::numeric_limits<float>::max();
         m_impl->lastOutcropZ = std::numeric_limits<float>::max();
@@ -4638,6 +5457,12 @@ namespace industrial_frontier
         m_impl->gatheredPebbleIds.clear();
         m_impl->campfires.Clear();
         m_impl->furnaces.Clear();
+        m_impl->pinnedFurnaceId = 0;
+        m_impl->pinnedCrusherId = 0;
+        m_impl->pinnedProcessingId = 0;
+        m_impl->pinnedCampfireId = 0;
+        m_impl->pinnedMachineKind = InteractionMachine::None;
+        m_impl->furnaceSmeltBaseline.clear();
         m_impl->constructions.Clear();
         m_impl->crushers.Clear();
         m_impl->processingMachines.Clear();
@@ -4663,6 +5488,12 @@ namespace industrial_frontier
         m_impl->hasSafePlayerFeetPosition = false;
         m_impl->hasCheckedCameraPosition = false;
         m_impl->targetLastUpdate = 0;
+        m_impl->minimapUpdatedMs = 0;
+        m_impl->minimapPixelsCache.reset();
+        m_impl->minimapOresCache.clear();
+        m_impl->worldMapUpdatedMs = 0;
+        m_impl->worldMapPixelsCache.reset();
+        m_impl->worldMapOresCache.clear();
         m_impl->nearbyOutcrops.clear();
         m_impl->lastOutcropX = std::numeric_limits<float>::max();
         m_impl->lastOutcropZ = std::numeric_limits<float>::max();
@@ -4686,6 +5517,15 @@ namespace industrial_frontier
         m_impl->crushersDirty=true;
         m_impl->processingMachinesDirty=true;
         m_impl->moldCoolingSeconds=save.moldCoolingSeconds;
+        m_impl->furnaceSmeltBaseline.clear();
+        m_impl->pinnedFurnaceId = 0;
+        m_impl->pinnedCrusherId = 0;
+        m_impl->pinnedProcessingId = 0;
+        m_impl->pinnedCampfireId = 0;
+        m_impl->pinnedMachineKind = InteractionMachine::None;
+        for (const auto& furnace : m_impl->furnaces.Furnaces())
+            if (furnace.chargeCopperKg > 0.0f)
+                m_impl->furnaceSmeltBaseline[furnace.id] = furnace.smeltSeconds;
         m_impl->furnacePropsDirty=true;
         m_impl->furnaceParticlesDirty=true;
         m_impl->campfirePropsDirty = true;

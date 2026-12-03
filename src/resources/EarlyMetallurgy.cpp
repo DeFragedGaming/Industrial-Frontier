@@ -13,12 +13,13 @@ namespace industrial_frontier
     {
         bool IsSupportedMetal(const std::string& metal)
         {
-            return metal == "copper" || metal == "tin" || metal == "lead";
+            return metal == "copper" || metal == "tin" || metal == "lead" || metal == "bronze";
         }
     }
 
     const char* PrimitiveMetalName(const std::string& id)
     {
+        if (id == "bronze") return "Bronze";
         if (id == "tin") return "Tin";
         if (id == "lead") return "Lead";
         return "Copper";
@@ -26,6 +27,7 @@ namespace industrial_frontier
 
     const char* PrimitiveIngotId(const std::string& id)
     {
+        if (id == "bronze") return "bronze_ingot";
         if (id == "tin") return "tin_ingot";
         if (id == "lead") return "lead_ingot";
         return "copper_ingot";
@@ -171,8 +173,8 @@ namespace industrial_frontier
     {
         if (m_furnaces.size() >= MaxFurnaces ||
             !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) ||
-            !std::isfinite(yawDegrees) || yawDegrees < 0.0f || yawDegrees >= 360.0f ||
-            std::abs(x) > 100000.0f || std::abs(y) > 100000.0f ||
+            !std::isfinite(yawDegrees) || yawDegrees < 0.0f ||
+            yawDegrees >= 360.001f || std::abs(x) > 100000.0f || std::abs(y) > 100000.0f ||
             std::abs(z) > 100000.0f || m_nextId == 0)
             return false;
         for (const auto& furnace : m_furnaces)
@@ -334,11 +336,10 @@ namespace industrial_frontier
         {
             if (f.id == 0 || !ids.insert(f.id).second ||
                 !std::isfinite(f.x) || !std::isfinite(f.y) || !std::isfinite(f.z) ||
-                !std::isfinite(f.fuelSeconds) || !std::isfinite(f.smeltSeconds) ||
+                !std::isfinite(f.yawDegrees) || f.yawDegrees < 0.0f ||
+                f.yawDegrees >= 360.001f || !std::isfinite(f.fuelSeconds) || !std::isfinite(f.smeltSeconds) ||
                 !std::isfinite(f.chargeCopperKg) || !std::isfinite(f.readyCopperKg) ||
                 !std::isfinite(f.castingCoolingSeconds) ||
-                !std::isfinite(f.yawDegrees) ||
-                f.yawDegrees < 0.0f || f.yawDegrees >= 360.0f ||
                 std::abs(f.x) > 100000.0f || std::abs(f.y) > 100000.0f ||
                 std::abs(f.z) > 100000.0f || f.fuelSeconds < 0.0f ||
                 f.fuelSeconds > 200.0f || f.smeltSeconds < 0.0f ||

@@ -41,6 +41,7 @@ namespace industrial_frontier
         float x = 0.0f;
         float y = 0.0f;
         float z = 0.0f;
+        float yawDegrees = 0.0f;
         float fuelSeconds = 0.0f;
         float smeltSeconds = 0.0f;
         float chargeCopperKg = 0.0f;
@@ -50,7 +51,6 @@ namespace industrial_frontier
         std::uint32_t moldCapacity = 0;
         std::uint32_t castCount = 0;
         float castingCoolingSeconds = 0.0f;
-        float yawDegrees = 0.0f;
     };
 
     class ClayFurnaceWorld

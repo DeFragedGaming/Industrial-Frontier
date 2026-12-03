@@ -1,7 +1,11 @@
+#include "industrial_frontier/ui/TerrainMinimap.hpp"
 #include "industrial_frontier/ui/GameHUD.hpp"
+#include "industrial_frontier/ui/WorldTargetPresentation.hpp"
+#include "industrial_frontier/ui/PolishHelpers.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cctype>
 #include <iomanip>
 #include <sstream>
@@ -128,11 +132,90 @@ namespace industrial_frontier
                 thickness, length);
             ui.DrawRectangle(cx - 1.0f, cy - 1.0f, 2.0f, 2.0f, Text);
         }
+
+        UIColor OreMarkerColor(std::string_view symbol)
+        {
+            if (symbol == "Cu") return {0.80f, 0.50f, 0.30f, 1.0f};
+            if (symbol == "Sn") return {0.74f, 0.77f, 0.82f, 1.0f};
+            if (symbol == "Fe") return {0.72f, 0.47f, 0.35f, 1.0f};
+            if (symbol == "Au") return {0.91f, 0.77f, 0.26f, 1.0f};
+            if (symbol == "Ag") return {0.83f, 0.86f, 0.90f, 1.0f};
+            if (symbol == "Pb") return {0.48f, 0.50f, 0.57f, 1.0f};
+            if (symbol == "Zn") return {0.72f, 0.79f, 0.83f, 1.0f};
+            if (symbol == "Mn") return {0.84f, 0.82f, 0.77f, 1.0f};
+            return {0.94f, 0.95f, 0.97f, 1.0f};
+        }
+
+        void DrawFilledTriangle(UIRenderer& ui,
+            const std::array<std::pair<float, float>, 3>& points,
+            const UIColor& color)
+        {
+            const float minY = std::min({points[0].second, points[1].second, points[2].second});
+            const float maxY = std::max({points[0].second, points[1].second, points[2].second});
+            for (int y = static_cast<int>(std::floor(minY));
+                 y <= static_cast<int>(std::ceil(maxY)); ++y)
+            {
+                std::array<float, 3> intersections{};
+                int count = 0;
+                const float sampleY = static_cast<float>(y) + 0.5f;
+                for (int edge = 0; edge < 3; ++edge)
+                {
+                    const auto& a = points[edge];
+                    const auto& b = points[(edge + 1) % 3];
+                    if ((a.second <= sampleY && sampleY < b.second) ||
+                        (b.second <= sampleY && sampleY < a.second))
+                    {
+                        intersections[count++] = a.first +
+                            (sampleY - a.second) * (b.first - a.first) /
+                            (b.second - a.second);
+                    }
+                }
+                if (count >= 2)
+                {
+                    const float left = std::min(intersections[0], intersections[1]);
+                    const float right = std::max(intersections[0], intersections[1]);
+                    ui.DrawRectangle(left, static_cast<float>(y),
+                        std::max(0.1f, right - left), 1.0f, color);
+                }
+            }
+        }
+
+        void DrawPlayerArrow(UIRenderer& ui, float centerX, float centerY,
+            float yawDegrees, const UIColor& color)
+        {
+            const float angle = yawDegrees * 3.14159265358979323846f / 180.0f;
+            const float fx = std::cos(angle);
+            const float fy = std::sin(angle);
+            const auto point = [&](float side, float along, float shiftX, float shiftY)
+            {
+                return std::pair<float, float>{
+                    centerX + side * (-fy) + along * fx + shiftX,
+                    centerY + side * fx + along * fy + shiftY};
+            };
+            const std::array<std::pair<float, float>, 3> outline{{
+                point(0.0f, 15.0f, 1.0f, 1.0f),
+                point(-8.0f, -9.0f, 1.0f, 1.0f),
+                point(8.0f, -9.0f, 1.0f, 1.0f)
+            }};
+            DrawFilledTriangle(ui, outline,
+                UIColor{0.015f, 0.025f, 0.035f, 0.96f});
+            const std::array<std::pair<float, float>, 3> interior{{
+                point(0.0f, 12.2f, 0.0f, 0.0f),
+                point(-5.5f, -6.2f, 0.0f, 0.0f),
+                point(5.5f, -6.2f, 0.0f, 0.0f)
+            }};
+            DrawFilledTriangle(ui, interior, color);
+            ui.DrawRectangle(centerX - 1.5f, centerY - 1.5f, 3.0f, 3.0f,
+                UIColor{1.0f, 0.97f, 0.83f, 1.0f});
+        }
     }
 
     void GameHUD::Reset()
     {
         m_feedbackRemaining = 0.0f;
+        m_saveStatusRemaining = 0.0f;
+        m_saveSucceeded = false;
+        m_effectClock = 0.0f;
         m_fpsAccumulated = 0.0f;
         m_frameCount = 0;
         m_displayFps = 0;
@@ -142,6 +225,8 @@ namespace industrial_frontier
     {
         const float elapsed = std::clamp(deltaTime, 0.0f, 0.5f);
         m_feedbackRemaining = std::max(0.0f, m_feedbackRemaining - elapsed);
+        m_saveStatusRemaining = std::max(0.0f, m_saveStatusRemaining - elapsed);
+        m_effectClock += elapsed;
         m_fpsAccumulated += elapsed;
         ++m_frameCount;
         if (m_fpsAccumulated >= 0.5f)
@@ -164,6 +249,12 @@ namespace industrial_frontier
         m_feedbackRemaining = success ? 0.55f : 0.35f;
     }
 
+    void GameHUD::ReportSaveStatus(bool success)
+    {
+        m_saveSucceeded = success;
+        m_saveStatusRemaining = success ? 2.8f : 6.0f;
+    }
+
     void GameHUD::Render(
         UIRenderer& ui,
         const HUDWorldState& world,
@@ -178,49 +269,235 @@ namespace industrial_frontier
         DrawCrosshair(ui, width, height,
             m_lastDigSucceeded && m_feedbackRemaining > 0.0f);
 
-        float targetPanelBottom = static_cast<float>(height) * 0.5f + 48.0f;
-        if (m_showDetails && height >= 300 && world.hasTarget &&
-            !world.targetMaterial.empty() &&
-            std::string_view(world.targetMaterial) != "NONE")
+        if (world.minimapReady && width >= 620 && height >= 400)
         {
+            constexpr float panelWidth = 238.0f;
+            constexpr float panelHeight = 274.0f;
+            constexpr float radius = 94.0f;
+            constexpr float diameter = radius * 2.0f;
+            const float panelX = static_cast<float>(width) - panelWidth - 18.0f;
+            const float panelY = 82.0f;
+            const float centerX = panelX + panelWidth * 0.5f;
+            const float centerY = panelY + 120.0f;
+            const float mapLeft = centerX - radius;
+            const float mapTop = centerY - radius;
+
+            ui.DrawRectangle(panelX - 1.0f, panelY - 1.0f,
+                panelWidth + 2.0f, panelHeight + 2.0f, Shadow);
+            ui.DrawRectangle(panelX, panelY, panelWidth, panelHeight, Backdrop);
+            ui.DrawRectangle(panelX, panelY, 3.0f, panelHeight, Accent);
+            ui.DrawText("MINIMAP", panelX + 14.0f, panelY + 10.0f, 0.98f, Text);
+
+            ui.DrawTerrainMap(mapLeft, mapTop, diameter, world.minimapPixels,
+                TerrainMinimapImage::Width, TerrainMinimapImage::Width,
+                world.minimapRevision);
+
+            for (int i = 0; i < 180; ++i)
+            {
+                const float angle = static_cast<float>(i) / 180.0f * 6.28318530718f;
+                const float c = std::cos(angle);
+                const float s = std::sin(angle);
+                ui.DrawRectangle(centerX + c * (radius + 1.5f) - 1.3f,
+                    centerY + s * (radius + 1.5f) - 1.3f,
+                    2.6f, 2.6f, UIColor{0.92f, 0.93f, 0.94f, 0.96f});
+                ui.DrawRectangle(centerX + c * (radius - 2.0f) - 0.9f,
+                    centerY + s * (radius - 2.0f) - 0.9f,
+                    1.8f, 1.8f, UIColor{0.08f, 0.11f, 0.14f, 0.88f});
+            }
+
+            const float northBadgeW = 22.0f;
+            ui.DrawRectangle(centerX - northBadgeW * 0.5f, panelY + 28.0f,
+                northBadgeW, 16.0f, UIColor{0.96f, 0.97f, 0.98f, 0.94f});
+            ui.DrawText("N", centerX - ui.MeasureText("N", 0.92f) * 0.5f,
+                panelY + 29.0f, 0.92f, UIColor{0.04f, 0.05f, 0.06f, 1.0f});
+
+            for (const HUDMapOre& ore : world.minimapOres)
+            {
+                const float px = centerX + (ore.offsetX / HUDMinimapWorldRadius) * radius;
+                const float py = centerY + (ore.offsetZ / HUDMinimapWorldRadius) * radius;
+                const float dx = px - centerX;
+                const float dy = py - centerY;
+                const float distSq = dx * dx + dy * dy;
+                if (distSq > (radius - 11.0f) * (radius - 11.0f) ||
+                    distSq < 14.0f * 14.0f)
+                {
+                    continue;
+                }
+                const float scale = 0.82f;
+                const float labelW = ui.MeasureText(ore.symbol, scale);
+                const UIColor oreColor = OreMarkerColor(ore.symbol);
+                ui.DrawRectangle(px - labelW * 0.5f - 4.0f, py - 2.0f,
+                    labelW + 8.0f, ui.TextHeight(scale) + 3.5f,
+                    UIColor{0.02f, 0.04f, 0.06f, 0.92f});
+                ui.DrawRectangle(px - labelW * 0.5f - 4.0f, py - 2.0f,
+                    2.5f, ui.TextHeight(scale) + 3.5f, oreColor);
+                ui.DrawText(ore.symbol, px - labelW * 0.5f + 1.0f, py - 1.0f,
+                    scale, UIColor{0.97f, 0.95f, 0.88f, 1.0f});
+            }
+
+            DrawPlayerArrow(ui, centerX, centerY, world.playerYawDegrees, Accent);
+
+            const std::string biome = world.biomeName.empty() ? "UNKNOWN" : world.biomeName;
+            const float biomeScale = 0.94f;
+            const float biomeW = ui.MeasureText(biome, biomeScale);
+            ui.DrawText(biome, centerX - biomeW * 0.5f,
+                panelY + panelHeight - 28.0f, biomeScale, Text);
+        }
+        if (world.treeChopping)
+        {
+            const float cx = static_cast<float>(width) * 0.5f;
+            const float cy = static_cast<float>(height) * 0.5f;
+            for (int chip = 0; chip < 6; ++chip)
+            {
+                const float phase = std::fmod(m_effectClock * 2.9f +
+                    static_cast<float>(chip) * 0.173f, 1.0f);
+                const float side = chip % 2 == 0 ? 1.0f : -1.0f;
+                const float x = cx + side * (12.0f + phase * (19.0f + chip * 2.0f));
+                const float y = cy - 5.0f - 30.0f * phase +
+                    26.0f * phase * phase + chip * 3.0f;
+                ui.DrawRectangle(x, y, 2.0f + (chip % 3), 3.0f,
+                    UIColor{0.72f, 0.47f, 0.22f, 0.78f * (1.0f - phase)});
+            }
+        }
+
+        if (m_saveStatusRemaining > 0.0f && width > 420)
+        {
+            const std::string notice = m_saveSucceeded ? "WORLD SAVED" : "SAVE FAILED - CHECK LOG";
+            const float scale = 0.95f;
+            const float panelW = ui.MeasureText(notice, scale) + 25.0f;
+            const float x = static_cast<float>(width) - panelW - 18.0f;
+            const float y = 16.0f;
+            const float fade = std::clamp(m_saveStatusRemaining * 1.6f, 0.0f, 1.0f);
+            UIColor fadedBack = Backdrop;
+            UIColor fadedText = Text;
+            UIColor indicator = m_saveSucceeded
+                ? UIColor{0.29f, 0.76f, 0.42f, 1.0f} : Alert;
+            fadedBack.a *= fade;
+            fadedText.a *= fade;
+            indicator.a *= fade;
+            ui.DrawRectangle(x, y, panelW, 27.0f, fadedBack);
+            ui.DrawRectangle(x, y, 3.0f, 27.0f, indicator);
+            ui.DrawText(notice, x + 12.0f, y + 6.0f, scale, fadedText);
+        }
+        if (IsResourceNotice(world.resourceNotice) && width > 440)
+        {
+            const float scale = 0.88f;
+            std::string notice = world.resourceNotice;
+            if (notice.size() > 56)
+                notice = notice.substr(0, 53) + "...";
+            const float panelW = std::min(ui.MeasureText(notice, scale) + 25.0f,
+                static_cast<float>(width) - 30.0f);
+            const float x = static_cast<float>(width) - panelW - 18.0f;
+            const float y = m_saveStatusRemaining > 0.0f ? 49.0f : 16.0f;
+            UIColor fadedBack = Backdrop;
+            UIColor fadedAccent = Accent;
+            UIColor fadedText = Text;
+            fadedBack.a *= world.noticeOpacity;
+            fadedAccent.a *= world.noticeOpacity;
+            fadedText.a *= world.noticeOpacity;
+            ui.DrawRectangle(x, y, panelW, 27.0f, fadedBack);
+            ui.DrawRectangle(x, y, 3.0f, 27.0f, fadedAccent);
+            ui.DrawText(notice, x + 12.0f, y + 6.0f, scale, fadedText);
+        }
+
+        float targetPanelBottom = static_cast<float>(height) * 0.5f + 48.0f;
+        const WorldTargetPresentation presentation =
+            TargetPresentation(world.targetMaterial, world.targetIsOre);
+        if (m_showDetails && height >= 300 && world.hasTarget &&
+            presentation != WorldTargetPresentation::Hidden)
+        {
+            const bool machine = presentation == WorldTargetPresentation::Detailed;
             const float centerX = static_cast<float>(width) * 0.5f;
-            const float panelWidth = std::min(410.0f,
+            const float panelWidth = std::min(machine ? 410.0f : 276.0f,
                 static_cast<float>(width) - 28.0f);
             const float panelX = centerX - panelWidth * 0.5f;
             const float panelY = static_cast<float>(height) * 0.5f + 43.0f;
-            const float titleScale = 1.12f;
-            const float bodyScale = 0.98f;
-            const float availableWidth = panelWidth - 28.0f;
+            float titleScale = machine ? 1.12f : 0.83f;
+            const float measuredTitle = ui.MeasureText(world.targetMaterial, titleScale);
+            if (measuredTitle > panelWidth - 16.0f)
+                titleScale *= (panelWidth - 16.0f) / measuredTitle;
+            const float bodyScale = machine ? 0.98f : 0.75f;
+            const float availableWidth = panelWidth - (machine ? 28.0f : 16.0f);
 
             std::vector<std::string> detailLines;
             if (world.targetIsOre && !world.targetAssay.empty())
             {
                 detailLines = WrapAssay(ui, world.targetAssay,
                     availableWidth, bodyScale);
-                if (detailLines.size() > 3)
+                const std::size_t maxLines = machine ? 3 : 2;
+                if (detailLines.size() > maxLines)
                 {
-                    detailLines.resize(3);
-                    detailLines.back() = "MORE DETAILS: PRESS G FOR THE GUIDE";
+                    detailLines.resize(maxLines);
+                    if (machine)
+                        detailLines.back() = "MORE DETAILS: PRESS G";
                 }
             }
 
-            const float titleHeight = std::max(18.0f, ui.TextHeight(titleScale) + 4.0f);
-            const float bodyHeight = std::max(18.0f, ui.TextHeight(bodyScale) + 4.0f);
-            const float panelHeight = 13.0f + titleHeight +
-                static_cast<float>(detailLines.size()) * bodyHeight + 9.0f;
+            const float titleHeight = std::max(machine ? 18.0f : 14.0f,
+                ui.TextHeight(titleScale) + (machine ? 4.0f : 2.0f));
+            const float bodyHeight = std::max(machine ? 18.0f : 12.0f,
+                ui.TextHeight(bodyScale) + (machine ? 4.0f : 2.0f));
+            const float panelHeight = (machine ? 22.0f : 13.0f) +
+                titleHeight + static_cast<float>(detailLines.size()) * bodyHeight;
 
             ui.DrawRectangle(panelX, panelY, panelWidth, panelHeight, Backdrop);
-            ui.DrawRectangle(panelX, panelY, panelWidth, 2.0f, Accent);
+            ui.DrawRectangle(panelX, panelY, panelWidth,
+                machine ? 2.0f : 1.0f, Accent);
             DrawCentered(ui, world.targetMaterial, centerX,
-                panelY + 9.0f, titleScale, Text);
+                panelY + (machine ? 9.0f : 5.0f), titleScale, Text);
 
-            float lineY = panelY + 9.0f + titleHeight;
+            float lineY = panelY + (machine ? 9.0f : 5.0f) + titleHeight;
             for (const std::string& line : detailLines)
             {
                 DrawCentered(ui, line, centerX, lineY, bodyScale, Secondary);
                 lineY += bodyHeight;
             }
             targetPanelBottom = panelY + panelHeight;
+            if (machine && world.furnaceTarget)
+            {
+                const auto drawBar = [&](float y, float fill,
+                    const std::string& label, const UIColor& color)
+                {
+                    ui.DrawRectangle(panelX, y, panelWidth, 12.0f, Shadow);
+                    ui.DrawRectangle(panelX + 2.0f, y + 2.0f,
+                        (panelWidth - 4.0f) * std::clamp(fill, 0.0f, 1.0f),
+                        8.0f, color);
+                    DrawCentered(ui, label, centerX, y + 16.0f, 0.86f, Secondary);
+                };
+                const float fuelY = targetPanelBottom + 8.0f;
+                drawBar(fuelY, world.furnaceFuelRatio, world.furnaceFuelLabel,
+                    UIColor{0.93f, 0.58f, 0.18f, 1.0f});
+                const float smeltY = fuelY + 38.0f;
+                drawBar(smeltY, world.furnaceSmeltRatio, world.furnaceSmeltLabel,
+                    UIColor{0.35f, 0.75f, 0.57f, 1.0f});
+                targetPanelBottom = smeltY + 38.0f;
+            }
+            if (machine && !world.furnaceTarget && world.machineProgressActive)
+            {
+                const float workY = targetPanelBottom + 8.0f;
+                const float fill = std::clamp(world.machineProgress, 0.0f, 1.0f);
+                ui.DrawRectangle(panelX, workY, panelWidth, 11.0f, Shadow);
+                ui.DrawRectangle(panelX + 2.0f, workY + 2.0f,
+                    (panelWidth - 4.0f) * fill, 7.0f, Accent);
+                DrawCentered(ui, world.machineProgressLabel, centerX,
+                    workY + 15.0f, 0.83f, Secondary);
+                targetPanelBottom = workY + 36.0f;
+            }
+            if (!world.currentHint.empty())
+            {
+                DrawCentered(ui, world.currentHint, centerX,
+                    targetPanelBottom + 3.0f, 0.86f, Accent);
+                targetPanelBottom += 22.0f;
+            }
+        }
+
+        if (!world.placementHint.empty() && height >= 340)
+        {
+            const float centerX = static_cast<float>(width) * 0.5f;
+            DrawCentered(ui, world.placementHint, centerX,
+                targetPanelBottom + 8.0f, 0.88f,
+                world.placementHint == "READY TO PLACE" ? Secondary : Alert);
+            targetPanelBottom += 22.0f;
         }
 
         if (world.miningActive && height >= 280)
@@ -251,7 +528,8 @@ namespace industrial_frontier
             ui.DrawText(label, centerX - textWidth * 0.5f,
                 barY + 22.0f, 1.02f, Text);
         }
-        else if (!world.miningFeedback.empty() && height >= 280)
+        else if (!world.miningFeedback.empty() &&
+            !IsResourceNotice(world.miningFeedback) && height >= 280)
         {
             const float textWidth = ui.MeasureText(world.miningFeedback, 0.95f);
             ui.DrawText(world.miningFeedback,

@@ -81,9 +81,9 @@ namespace industrial_frontier
         float m_pitch = 0.0f;
 
         float m_walkSpeed = 5.0f;
-        float m_sprintSpeed = 8.0f;
+        float m_sprintSpeed = 9.0f;
 
-        float m_jumpVelocity = 7.0f;
+        float m_jumpVelocity = 10.0f;
         float m_gravity = -22.0f;
 
         float m_eyeHeight = 1.60f;

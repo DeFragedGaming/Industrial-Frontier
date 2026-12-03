@@ -1,6 +1,7 @@
 #include "industrial_frontier/forest/ForestGenerator.hpp"
 #include "industrial_frontier/resources/GeologyGenerator.hpp"
 #include "industrial_frontier/world/RiverSystem.hpp"
+#include "industrial_frontier/world/TerrainGenerator.hpp"
 
 #include <algorithm>
 #include <array>
@@ -233,6 +234,8 @@ namespace industrial_frontier
         const int startZ = static_cast<int>(std::floor(minZ / CellSize));
         const int endZ = static_cast<int>(std::floor((maxZ - 0.0001f) / CellSize));
         const std::uint32_t seed = static_cast<std::uint32_t>(terrain.GetGenerator().GetSettings().seed);
+        const WorldBiome chunkBiome = terrain.GetGenerator().GetBiome(
+            minX + chunkSize * 0.5f, minZ + chunkSize * 0.5f);
         const GeologyGenerator* geology = terrain.GetGeology();
         const std::vector<GeologicalDeposit> outcrops = geology && geology->IsReady()
             ? geology->FindSurfaceDeposits(minX - 10.0f, maxX + 10.0f,
@@ -254,8 +257,18 @@ namespace industrial_frontier
                 const float region = Random01(Hash(
                     static_cast<int>(std::floor(x / 115.0f)),
                     static_cast<int>(std::floor(z / 115.0f)), seed ^ 0x1423329bu));
-                const float chance = region < 0.18f ? 0.16f :
+                float chance = region < 0.18f ? 0.16f :
                     region < 0.36f ? 0.36f : 0.76f;
+                switch (chunkBiome)
+                {
+                case WorldBiome::Woodland: chance = std::min(0.94f, chance * 1.35f); break;
+                case WorldBiome::Grassland: chance *= 0.66f; break;
+                case WorldBiome::DrySteppe: chance *= 0.22f; break;
+                case WorldBiome::RiverValley: chance *= 0.78f; break;
+                case WorldBiome::RockyFoothills: chance *= 0.48f; break;
+                case WorldBiome::Highlands: chance *= 0.25f; break;
+                case WorldBiome::Alpine: chance = 0.0f; break;
+                }
                 if (Random01(hash + 29u) > chance)
                 {
                     continue;

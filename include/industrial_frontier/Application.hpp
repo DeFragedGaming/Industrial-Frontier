@@ -14,6 +14,7 @@
 #include "industrial_frontier/ui/ItemWorkspaceOverlay.hpp"
 #include "industrial_frontier/resources/FieldGuideCatalog.hpp"
 #include "industrial_frontier/ui/SaveOverlay.hpp"
+#include "industrial_frontier/ui/MachineContextMenu.hpp"
 #include "industrial_frontier/save/SaveManager.hpp"
 #include "industrial_frontier/resources/MineralDatabase.hpp"
 
@@ -49,6 +50,10 @@ namespace industrial_frontier
         bool LoadWorld(const std::string& id, int backupIndex);
         bool ContinueWorld();
         void DisplaySaveError(const std::string& message);
+        void OpenMachineMenu();
+        void CloseMachineMenu();
+        void ToggleWorldMap();
+        void RunMachineMenuAction(MachineMenuAction action);
         void ToggleProcessing();
         void RunProcessing(ProcessingOperation operation);
         void HandleSeedAction(const SeedUiResult& result);
@@ -77,6 +82,11 @@ namespace industrial_frontier
         bool m_guideOpen = false;
         bool m_processingOpen = false;
         bool m_craftingOpen = false;
+        bool m_machineMenuOpen = false;
+        bool m_worldMapOpen = false;
+        bool m_machineDismantleArmed = false;
+        InteractionMachine m_machineMenuKind = InteractionMachine::None;
+        std::string m_machineMenuFeedback;
         std::size_t m_craftingSelected = 0;
         std::string m_craftingMessage;
         std::size_t m_processingSelected = 0;

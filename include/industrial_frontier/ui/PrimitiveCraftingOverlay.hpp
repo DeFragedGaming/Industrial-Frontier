@@ -35,7 +35,8 @@ namespace industrial_frontier
             if (id == "wooden_chest_kit" || id == "ore_crusher_kit" ||
                 id == "hand_mill_kit" || id == "sluice_kit" || id.starts_with("log_"))
                 return 2;
-            if (id.starts_with("copper_") || id.starts_with("tin_") ||
+            if (id.starts_with("copper_") || id.starts_with("bronze_") ||
+                id.starts_with("tin_") ||
                 id.starts_with("lead_") || id == "multi_ingot_mold" ||
                 id == "furnace_kit" || id == "ingot_mold")
                 return 1;

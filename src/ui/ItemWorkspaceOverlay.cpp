@@ -3,6 +3,7 @@
 #include "industrial_frontier/resources/OreProcessing.hpp"
 #include "industrial_frontier/ui/InventoryOverlay.hpp"
 #include "industrial_frontier/ui/ItemIcons.hpp"
+#include "industrial_frontier/ui/PolishHelpers.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -210,6 +211,13 @@ namespace industrial_frontier
                 active ? Accent : Panel);
             ui.DrawRectangle(x + 2.0f, y + 2.0f, BarCell - 4.0f,
                 BarCell - 4.0f, Slot);
+            if (active)
+            {
+                ui.DrawRectangle(x + 3.0f, y + BarCell - 3.0f,
+                    BarCell - 6.0f, 2.0f, Accent);
+                ui.DrawRectangle(x + 3.0f, y + 3.0f, 2.0f,
+                    BarCell - 6.0f, Accent);
+            }
             const auto& id = layout.bar[i];
             if (!id.empty())
             {
@@ -345,6 +353,10 @@ namespace industrial_frontier
             details.push_back("Mass: " + OneDecimal(ore.massKg) + " kg");
             details.push_back("Stage: " +
                 std::string(OreProcessing::StageName(ore.processingStage)));
+            details.push_back("Primary mineral: " + ore.primaryMineralId);
+            details.push_back("Ore minerals: " +
+                OneDecimal(ore.oreMineralFraction * 100.0f) + "%");
+            details.push_back(OreNextOperation(ore.processingStage));
         }
         else
         {

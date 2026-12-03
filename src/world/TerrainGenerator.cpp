@@ -35,6 +35,56 @@ namespace industrial_frontier
         }
     }
 
+    const char* WorldBiomeName(WorldBiome biome)
+    {
+        switch (biome)
+        {
+        case WorldBiome::Grassland: return "GRASSLAND";
+        case WorldBiome::Woodland: return "WOODLAND";
+        case WorldBiome::DrySteppe: return "DRY STEPPE";
+        case WorldBiome::RiverValley: return "RIVER VALLEY";
+        case WorldBiome::RockyFoothills: return "ROCKY FOOTHILLS";
+        case WorldBiome::Highlands: return "HIGHLANDS";
+        case WorldBiome::Alpine: return "ALPINE";
+        }
+        return "UNKNOWN";
+    }
+
+    WorldBiome TerrainGenerator::GetBiome(float worldX, float worldZ) const
+    {
+        if (!std::isfinite(worldX) || !std::isfinite(worldZ))
+        {
+            return WorldBiome::Grassland;
+        }
+        const RiverSample river = RiverSystem::Sample(worldX, worldZ, m_settings.seed);
+        if (river.signedDistance > -42.0f)
+        {
+            return WorldBiome::RiverValley;
+        }
+        const float elevation = GetNaturalHeight(worldX, worldZ);
+        if (elevation > 33.0f)
+        {
+            return WorldBiome::Alpine;
+        }
+        if (elevation > 16.0f)
+        {
+            return WorldBiome::Highlands;
+        }
+        if (elevation > 5.5f)
+        {
+            return WorldBiome::RockyFoothills;
+        }
+        const std::uint32_t seed = static_cast<std::uint32_t>(m_settings.seed);
+        const float moisture = FractalNoise(
+            worldX * 0.0025f + 41.3f, worldZ * 0.0025f - 23.7f,
+            seed + 0x41a5u, 3, 0.51f, 2.0f);
+        if (moisture >= 0.525f)
+        {
+            return WorldBiome::Woodland;
+        }
+        return moisture < 0.405f ? WorldBiome::DrySteppe : WorldBiome::Grassland;
+    }
+
     TerrainGenerator::TerrainGenerator()
         : m_settings()
     {
